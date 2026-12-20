@@ -1,0 +1,8 @@
+include PACKAGE.md release-files.txt LICENSE THIRD_PARTY.md CHANGELOG.md CONTRIBUTING.md SECURITY.md uv.lock
+recursive-include docs *.md *.png
+recursive-include schemas *.json
+recursive-include tests *.py *.step *.yaml
+recursive-include scripts *.py *.cjs
+include benchmarks/k14/README.md benchmarks/k14/Print-K14.pdf benchmarks/k14/Record-K14.html
+include benchmarks/k14/bench.py benchmarks/k14/form.py benchmarks/k14/print_kit.py
+global-exclude *.py[cod]

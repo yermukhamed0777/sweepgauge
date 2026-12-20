@@ -1,0 +1,140 @@
+# SweepGauge
+
+**Will two STEP parts interfere as a joint moves?** Check one rotary or sliding axis, inspect the failing pose in 3D and export both parts for CAD review. The command line runs locally on CPython 3.12 with Open CASCADE.
+
+![Offline rocker comparison showing the original and revised stop](docs/images/rocker.png)
+
+## Moving from Kinesis Clearance
+
+Use a new Python 3.12 environment. The command and import are now both `sweepgauge`. Replace `KinesisError` with `SweepGaugeError`. Keep existing v1 YAML files beside their STEP inputs. Regenerate reports in fresh directories to retain the earlier results. The old package name is not an alias.
+
+## Try the release candidate
+
+This is the unpublished 0.1.0rc2 candidate under the [MIT license](LICENSE). Use the extracted source directory containing pyproject.toml. Installation needs package downloads or a populated cache. Use trusted files and a new output directory for each run.
+
+### Windows PowerShell
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install .
+$exe = ".\.venv\Scripts\sweepgauge.exe"
+& $exe doctor --json
+& $exe example rotor --out examples-local/rotor
+& $exe check examples-local/rotor/check.yaml --out reports/rotor --json
+$LASTEXITCODE
+& $exe example hinge --out examples-local/hinge
+& $exe check examples-local/hinge/revised.yaml --out reports/hinge-revised
+```
+
+### Linux shell
+
+```sh
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install .
+sweepgauge doctor --json
+sweepgauge example rotor --out examples-local/rotor
+sweepgauge check examples-local/rotor/check.yaml --out reports/rotor --json
+echo $?
+sweepgauge example hinge --out examples-local/hinge
+sweepgauge check examples-local/hinge/revised.yaml --out reports/hinge-revised
+```
+
+Expect **exit 1** for the rotor. Open `reports/rotor/report.html` to see the collision. The revised hinge should exit 0. Check the doctor's self-test before trusting a run. A successful screen assumes rigid geometry, correct placements and a suitable numerical allowance. It cannot establish physical fit or safety.
+
+If you have the local wheel, replace the dot in the install command with the path to `sweepgauge-0.1.0rc2-py3-none-any.whl`. The native dependency still needs a compatible platform wheel. See [third-party components](THIRD_PARTY.md).
+
+## Interactive 3D review
+
+In PowerShell use the executable from the quick start. In an activated Linux shell replace `& $exe` with `sweepgauge`.
+
+```powershell
+& $exe example rocker --out rocker
+& $exe view rocker/check.yaml --compare rocker/revised.yaml --frames 65 --out motion.html
+```
+
+Open motion.html locally with JavaScript enabled. No server or internet connection is needed. Drag to orbit, Shift-drag to pan, and scroll or pinch to zoom. Choose Path to trace a vertex, move the slider or select a graph point to inspect a measured pose. The red overlay shows intersecting volume through the parts. Gold markers indicate a nearest pair when available. Use Export to save a portable review, a pose PNG or full-precision measurement JSON. The HTML contains part geometry and input fingerprints. Treat it as sensitive if your CAD is private.
+
+The view command measures 3–361 equally spaced poses including both endpoints. It uses the joint and clearance policy from the config and replaces the sweep sampling settings with a display grid. Comparison requires identical motion and check settings. The renderer uses display triangles, while the reported measurements come from the solid kernel. A successful export returns 0 even when interference exists. Use the separate check command for engineering status and interval evidence. No clearance is inferred between frames. Choose a fresh output filename for each export.
+
+Use two single-solid millimetre STEP files with declared length uncertainty. The numerical allowance must cover the sum of the larger of topology tolerance and declared uncertainty for each part. This compatibility rule cannot certify physical fit. See [verification notes](docs/validation.md).
+
+## What the rotor example actually found
+
+The rotor uses two spherical tips of radius 0.1 mm. The moving center is at (100, 0, 0); the fixed center is at 100 mm radius and 0.37°, rotating around +Z from 0° to 1°. Required gap is 0.05 mm.
+
+With the adaptive default (`max_depth: 8`, `max_evaluations: 4097`) this implementation produced:
+
+| Quantity | Value |
+|---|---|
+| Result | `FAIL`, exit code 1 |
+| Distinct evaluations | 41 |
+| First sampled threshold violation | 0.228515625° (gap ≈ 0.04694 mm) |
+| First positive-volume witness | 0.375° (common volume ≈ 0.003914857 mm³) |
+| Analytic overlap window | 0.25540842° … 0.48459158° |
+| Enclosing radius used for bounds | ≈ 100.10005 mm |
+
+The first sampled failure is **not** the physical contact onset. The report keeps both failure coordinates separately and does not interpolate between poses.
+
+The revised hinge is the clear counterpart. A 40 × 2 mm arm pivots about (10, 2, 0) through 180°. With the original stop at y = 31…33 mm the arm covers it at 90° with 8 mm³ common volume and the check FAILs. With the stop shifted to y = 51…53 mm, beyond the pivot's maximum reach of 2 + √(40² + 1²) ≈ 42.012 mm, the same settings produce `SCREENED_UNDER_ASSUMPTIONS` (exit 0) with a smallest sampled gap of 9.0 mm. Open `reports/rotor/report.html` and `reports/hinge-revised/report.html` offline to review the evidence.
+
+## Preparing your own two parts
+
+1. Export each part **separately**, with its local placement baked in, in the original assembly world frame. Do not move either part's origin to make a convenient joint frame.
+2. Save as `.step` or `.stp`, millimetres, with an explicit unit declaration. Files declaring other or ambiguous units are rejected rather than silently rescaled.
+3. Each file must contain exactly one valid closed solid. Export just the rotating arm, not the whole assembly; leftover wires, faces or extra solids produce an actionable error.
+4. Write a YAML (or equivalent JSON) config next to the two files. Start from `examples-local/rotor/check.yaml`.
+5. Choose `motion.origin_mm` as a point on the axis in world coordinates and `motion.axis` as the axis direction (non-unit vectors are normalized once). For a revolute joint set `start_deg`/`end_deg`; for a slide set `start_mm`/`end_mm` and use `min_span_mm`.
+
+Run `validate <config> --json` first. It checks the schema, path confinement, units, solid count and bounding ranges but does not run a sweep.
+
+## Inspecting units
+
+`validate` and `check` record each file's declared units, system length unit, SHA-256, world AABB, volume and import warnings. A file declaring `metre` or `inch` is rejected: setting `units: mm` in YAML does not change the STEP file. Same-kernel STEP round trips show internal consistency only; they are not independent measurement.
+
+## Reproducing a failure pose in a CAD editor
+
+```powershell
+& $exe pose examples-local\rotor\check.yaml --at 0.375 --out reports\pose
+```
+
+This exports `moving.step` and `fixed.step` as two parts at that absolute pose, plus `pose.json` with the measurement from the same production code. Place both exports in the same world frame in your CAD editor. The exports represent the sampled pose only. A successful export returns exit 0 even when the geometry overlaps; read the finding in `pose.json`.
+
+## Exit codes for check
+
+| Code | Status | What to do |
+|---|---|---|
+| 0 | `SCREENED_UNDER_ASSUMPTIONS` | Adaptive-only complete partition screened; record the stated assumptions. |
+| 1 | `FAIL` | A reliable overlap or below-threshold witness exists. Block the merge; inspect the witness pose. |
+| 2 | `ERROR` | Invalid input, bad import, unavailable backend or output failure. No trustworthy completed analysis. |
+| 3 | `UNRESOLVED` / `SAMPLED_ONLY` | Unknown, borderline, errored pose or unresolved interval; or uniform sampling only. Do not treat as a pass. |
+
+Only exit 0 is a clearance pass, and it is conditional on the documented assumptions. Exit 1 and exit 3 both block a "cleared" claim. `validate`, `doctor`, `example` and `pose` use 0 for success and 2 for operational errors.
+
+## Python API
+
+```python
+from sweepgauge import analyze, load_config, write_report
+
+config = load_config("examples-local/hinge/revised.yaml")
+result = analyze(config)          # returns data; prints nothing, never exits
+print(result.status, result.exit_code)
+write_report(result, "reports/api")
+```
+
+Errors are typed (`ConfigError`, `InputError`, `BackendUnavailableError`, `OutputError`, etc.) and carry a stable code, message, location and remediation. A geometry backend can be injected into `analyze(config, backend=...)` for tests or a future mesh adapter.
+
+## Tabletop experiment
+
+The [printable kit](benchmarks/k14/Print-K14.pdf) and [measurement protocol](benchmarks/k14/README.md) are included with the source. Physical experiments are pending.
+
+## Documentation
+
+- [Mathematics and interval bounds](docs/mathematics.md)
+- [Input and output contracts](docs/input-and-output.md)
+- [Comparison with existing tools](docs/comparison.md)
+- [Limitations](docs/limitations.md)
+- [Local validation evidence](docs/validation.md)
+- [Pilot exercises](docs/pilot.md)
+- [Release readiness](docs/release-readiness.md)
+- [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)

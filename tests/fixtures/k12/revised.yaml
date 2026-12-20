@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "name": "latch_revised",
+  "units": "mm",
+  "moving": {
+    "id": "latch",
+    "file": "latch.step"
+  },
+  "fixed": {
+    "id": "revision",
+    "file": "revision.step"
+  },
+  "motion": {
+    "kind": "revolute",
+    "origin_mm": [
+      12,
+      -7,
+      0
+    ],
+    "axis": [
+      0,
+      0,
+      1
+    ],
+    "start_deg": -30,
+    "end_deg": 30
+  },
+  "sampling": {
+    "mode": "adaptive",
+    "max_depth": 10,
+    "min_span_deg": 0.001,
+    "max_evaluations": 4097
+  },
+  "checks": {
+    "required_gap_mm": 0.5,
+    "numerical_allowance_mm": 1e-06,
+    "contact_band_mm": 1e-06,
+    "volume_tolerance_mm3": 1e-09
+  }
+}

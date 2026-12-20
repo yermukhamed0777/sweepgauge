@@ -1,0 +1,91 @@
+"""Run with the freshly installed interpreter from a separate working directory."""
+
+import importlib.metadata
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+
+def require_status(actual, document, code, status):
+    result = document.get("result", document)
+    if actual != code or result.get("status") != status or result.get("exit_code", code) != code:
+        raise AssertionError((actual, result.get("status"), code, status, document.get("error")))
+
+
+def main():
+    if not __debug__:
+        raise RuntimeError("Smoke checks require assertions enabled")
+    import yaml
+
+    import sweepgauge
+
+    if not Path(sweepgauge.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()):
+        raise RuntimeError("Wrong installation")
+    assert importlib.metadata.version("sweepgauge") == sweepgauge.__version__
+    fixtures = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "freecad-1.1.4"
+
+    def run(code, status, *args):
+        p = subprocess.run(
+            [sys.executable, "-I", "-m", "sweepgauge", *args, "--json"],
+            capture_output=True,
+            timeout=120,
+            env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"},
+        )
+        doc = json.loads(p.stdout)
+        require_status(p.returncode, doc, code, status)
+        print(args[0], args[-1], code, status)
+        return doc
+
+    assert run(0, None, "doctor")["self_test"]["passed"]
+    for name in ("rotor", "control", "hinge", "slider"):
+        run(0, "OK", "example", name, "--out", name)
+    cfg = yaml.safe_load(Path("control/check.yaml").read_text())
+    cfg["sampling"] = {"mode": "uniform", "intervals": 4, "max_evaluations": 8}
+    Path("control/uniform.yaml").write_text(yaml.safe_dump(cfg))
+    for file, name, code, status in [
+        ("rotor/check.yaml", "risk", 1, "FAIL"),
+        ("hinge/check.yaml", "arm", 1, "FAIL"),
+        ("slider/check.yaml", "slide", 1, "FAIL"),
+        ("hinge/revised.yaml", "revision", 0, "SCREENED_UNDER_ASSUMPTIONS"),
+        ("control/uniform.yaml", "uniform", 3, "SAMPLED_ONLY"),
+        ("slider/threshold.yaml", "threshold", 3, "UNRESOLVED"),
+        (fixtures / "check.yaml", "freecad", 1, "FAIL"),
+        (fixtures / "control.yaml", "clear", 0, "SCREENED_UNDER_ASSUMPTIONS"),
+        (fixtures / "precision.yaml", "invalid", 2, "ERROR"),
+    ]:
+        data = run(code, status, "check", str(file), "--out", name)
+        if code == 2:
+            assert data["error"]["code"] == "PRECISION_UNSUPPORTED"
+            continue
+        assert data == json.loads((Path(name) / "result.json").read_text())
+        counts = data["result"]["counts"]
+        assert counts["leaves"] == sum(
+            counts[k + "_leaves"] for k in ("uniform", "witness", "screened", "unresolved")
+        )
+        if name in ("risk", "freecad"):
+            witness = next(s for s in data["samples"] if s["q"] == 0.375)
+            assert abs(witness["common_volume_mm3"] - 0.0039148085116385) < 1e-9
+            assert counts["unresolved_leaves"] == 0
+    report = run(
+        0,
+        "OK",
+        "view",
+        "rotor/check.yaml",
+        "--compare",
+        "control/check.yaml",
+        "--frames",
+        "9",
+        "--out",
+        "review.html",
+    )
+    assert report["cases"][0]["overlap_frames"] >= 1
+    assert report["cases"][1]["overlap_frames"] == 0
+    assert 'id="scene"' in Path("review.html").read_text(encoding="utf8")
+    pose = run(0, "OK", "pose", "rotor/check.yaml", "--at", "0.375", "--out", "witness")
+    assert pose["reimport_check"]["reproduced"] and pose["finding"]["geometry_state"] == "OVERLAP"
+
+
+if __name__ == "__main__":
+    main()

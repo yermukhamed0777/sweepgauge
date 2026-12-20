@@ -1,0 +1,93 @@
+name: SweepGauge checks
+
+on:
+  workflow_dispatch:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sweepgauge-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pure:
+    name: pure functions (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install product with dev extras
+        run: python -m pip install -e ".[dev]"
+      - name: Pure unit tests (no native backend required)
+        run: python -m pytest tests/unit -q
+
+  native:
+    name: real OCCT integration (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install pinned backend and product
+        run: |
+          python -m pip install "cadquery-ocp-novtk==8.0.1.1.0"
+          python -m pip install -e ".[dev]"
+      - name: Doctor
+        run: python -m sweepgauge doctor --json
+      - name: Native and CLI suites
+        run: python -m pytest tests/integration tests/cli tests/regression -q
+
+  packaging:
+    name: static checks and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m ruff check src tests scripts benchmarks/k14
+      - run: python -m ruff format --check src tests scripts benchmarks/k14
+      - run: python -m mypy src/sweepgauge
+      - run: python -m build
+      - run: python -m pip install "twine>=6,<7"
+      - run: python -m twine check --strict dist/*
+      - name: Check package contents, licensing and public source links
+        run: python scripts/release.py audit dist
+      - name: Smoke test the exact wheel in an isolated directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/sweepgauge-verify"
+          PY="$RUNNER_TEMP/sweepgauge-verify/bin/python"
+          wheels=(dist/*.whl)
+          test "${#wheels[@]}" -eq 1
+          sha256sum "${wheels[0]}" > "$RUNNER_TEMP/sweepgauge.sha256"
+          "$PY" -m pip install "${wheels[0]}"
+          "$PY" -m pip check
+          sha256sum --check "$RUNNER_TEMP/sweepgauge.sha256"
+          cd "$(mktemp -d)"
+          "$PY" -I "$GITHUB_WORKSPACE/scripts/wheel_smoke.py"

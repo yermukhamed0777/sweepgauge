@@ -1,0 +1,173 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sweepgauge.local/schema/result-v1.json",
+  "title": "SweepGauge engineering result v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "tool",
+    "kernel",
+    "name",
+    "config",
+    "inputs",
+    "model_assumptions",
+    "policy",
+    "motion_frame",
+    "result",
+    "samples",
+    "interval_leaves",
+    "transition_brackets",
+    "uncertainty",
+    "diagnostics"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "tool": {
+      "type": "object",
+      "required": [
+        "name",
+        "version"
+      ]
+    },
+    "kernel": {
+      "type": "object"
+    },
+    "name": {
+      "type": "string"
+    },
+    "config": {
+      "type": "object"
+    },
+    "inputs": {
+      "type": "object"
+    },
+    "model_assumptions": {
+      "type": "object"
+    },
+    "policy": {
+      "type": "object",
+      "required": [
+        "required_gap_mm",
+        "numerical_allowance_mm"
+      ]
+    },
+    "motion_frame": {
+      "type": "object"
+    },
+    "result": {
+      "type": "object",
+      "required": [
+        "status",
+        "exit_code",
+        "counts",
+        "extrema",
+        "references"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "FAIL",
+            "SCREENED_UNDER_ASSUMPTIONS",
+            "UNRESOLVED",
+            "SAMPLED_ONLY"
+          ]
+        },
+        "exit_code": {
+          "enum": [
+            0,
+            1,
+            3
+          ]
+        },
+        "counts": {
+          "type": "object",
+          "required": [
+            "leaves",
+            "screened_leaves",
+            "uniform_leaves",
+            "unresolved_leaves",
+            "witness_leaves"
+          ],
+          "properties": {
+            "leaves": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "screened_leaves": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "uniform_leaves": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "unresolved_leaves": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "witness_leaves": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "extrema": {
+          "type": "object"
+        },
+        "references": {
+          "type": "object"
+        }
+      }
+    },
+    "samples": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "pose_id",
+          "q",
+          "q_unit",
+          "geometry_state",
+          "threshold_state",
+          "query_ok"
+        ],
+        "properties": {
+          "q": {
+            "type": "number"
+          },
+          "geometry_state": {
+            "enum": [
+              "SEPARATED",
+              "OVERLAP",
+              "CONTACT_OR_UNRESOLVED_OVERLAP",
+              "INDETERMINATE"
+            ]
+          },
+          "threshold_state": {
+            "enum": [
+              "ABOVE",
+              "BELOW",
+              "BORDERLINE",
+              "UNKNOWN"
+            ]
+          }
+        }
+      }
+    },
+    "interval_leaves": {
+      "type": "array"
+    },
+    "transition_brackets": {
+      "type": "array"
+    },
+    "uncertainty": {
+      "type": "object"
+    },
+    "diagnostics": {
+      "type": "array"
+    }
+  }
+}

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-@HASH@'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SweepGauge · Motion review</title><style>@CSS@</style></head>
+<body>
+<header><div class="brand"><svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><path d="M4 24a14 14 0 1 1 24 0M16 19l8-10" fill="none" stroke="#65e4d0" stroke-width="3.5" stroke-linecap="round"/><circle cx="16" cy="19" r="4" fill="#65e4d0"/></svg>SweepGauge</div><span class="subtitle">Motion review</span>
+<div id="modes" class="group"><button id="single">Single</button><button id="compare">Compare</button></div>
+<div class="actions"><button id="info" aria-label="Review details" title="Review details" data-i="info"></button><button id="export" aria-label="Export" data-i="save">Export</button></div></header>
+<noscript>Enable JavaScript to inspect these 3D measurements. No network access is needed.</noscript>
+<main>
+<div id="tools">
+<div id="layers"><button id="moving" aria-pressed="true"><i></i>Moving</button><button id="fixed" aria-pressed="true"><i></i>Fixed</button><button id="overlap" aria-pressed="true"><i></i>Overlap</button></div>
+<button id="path" title="Show the path of a point on the moving part" aria-pressed="false">Path</button>
+<div class="group"><button id="iso" title="Isometric camera">Iso</button><button id="top">Top</button><button id="front">Front</button></div>
+<button id="fit" data-i="fit" aria-label="Reset camera" title="Reset camera (R)"></button>
+<button id="minus" data-i="minus" title="Zoom out" aria-label="Zoom out"></button><button id="plus" data-i="plus" title="Zoom in" aria-label="Zoom in"></button>
+</div>
+<section id="stages" aria-label="Linked 3D views"></section>
+<div id="transport">
+<div class="nav"><button id="back" data-i="back" aria-label="Previous pose" title="Previous pose"></button><button id="play" aria-label="Play" title="Play or pause (Space)"></button><button id="next" data-i="next" aria-label="Next pose" title="Next pose"></button></div>
+<output id="angle" for="seek"></output><input aria-label="Measured pose" type="range" id="seek" min="0" step="1" value="0">
+<span id="count"></span>
+<select id="speed" aria-label="Playback speed"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+<button id="jump" data-i="target" title="Cycle through sampled violations">Next failure</button>
+</div>
+<section id="plot"><div class="plothead"><h2>Clearance <small>mm</small></h2><div id="keys"></div><span class="limit" id="limit"></span></div>
+<canvas id="chart" aria-label="Sampled clearance. Select a point to inspect a pose, or use the measured pose slider." role="img"></canvas>
+<div id="foot"><span id="policy"></span><button id="table">Pose data ↗</button></div></section>
+</main>
+<dialog id="dialog"><div class="dialogHead"><h2 id="dtitle"></h2><button id="close" aria-label="Close" data-i="close"></button></div><div id="details"></div></dialog>
+<script type="application/json" id="scene">@DATA@</script><script>@JS@</script></body></html>

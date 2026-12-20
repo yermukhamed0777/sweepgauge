@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sweepgauge.local/schema/config-v1.json",
+  "title": "SweepGauge configuration v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "name", "units", "moving", "fixed", "motion", "sampling", "checks"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "units": { "const": "mm" },
+    "moving": { "$ref": "#/$defs/part" },
+    "fixed": { "$ref": "#/$defs/part" },
+    "motion": { "$ref": "#/$defs/motion" },
+    "sampling": { "$ref": "#/$defs/sampling" },
+    "checks": { "$ref": "#/$defs/checks" }
+  },
+  "$defs": {
+    "part": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "file"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$" },
+        "file": { "type": "string", "pattern": "^[^/\\\\]+\\.(step|stp|STEP|STP)$" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "vector3": {
+      "type": "array", "minItems": 3, "maxItems": 3,
+      "items": { "type": "number" }
+    },
+    "motion": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "axis"],
+      "properties": {
+        "kind": { "enum": ["revolute", "prismatic"] },
+        "axis": { "$ref": "#/$defs/vector3" },
+        "origin_mm": { "$ref": "#/$defs/vector3" },
+        "start_deg": { "type": "number" },
+        "end_deg": { "type": "number" },
+        "start_mm": { "type": "number" },
+        "end_mm": { "type": "number" }
+      },
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "revolute" } } },
+          "then": { "required": ["origin_mm", "start_deg", "end_deg"] } },
+        { "if": { "properties": { "kind": { "const": "prismatic" } } },
+          "then": { "required": ["start_mm", "end_mm"] } }
+      ]
+    },
+    "sampling": {
+      "type": "object", "additionalProperties": false,
+      "required": ["mode", "max_evaluations"],
+      "properties": {
+        "mode": { "enum": ["adaptive", "uniform"] },
+        "max_evaluations": { "type": "integer", "minimum": 3, "maximum": 100000 },
+        "max_depth": { "type": "integer", "minimum": 0, "maximum": 24 },
+        "min_span_deg": { "type": "number", "exclusiveMinimum": 0 },
+        "min_span_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "intervals": { "type": "integer", "minimum": 1 }
+      },
+      "allOf": [
+        { "if": { "properties": { "mode": { "const": "uniform" } }, "required": ["mode"] },
+          "then": { "required": ["intervals"] } },
+        { "if": { "properties": { "mode": { "const": "adaptive" } }, "required": ["mode"] },
+          "then": { "required": ["max_depth"] } }
+      ]
+    },
+    "checks": {
+      "type": "object", "additionalProperties": false,
+      "required": ["required_gap_mm", "numerical_allowance_mm", "contact_band_mm", "volume_tolerance_mm3"],
+      "properties": {
+        "required_gap_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "numerical_allowance_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "contact_band_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "volume_tolerance_mm3": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    }
+  }
+}

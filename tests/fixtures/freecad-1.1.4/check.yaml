@@ -1,0 +1,25 @@
+schema_version: 1
+name: rotor
+units: mm
+moving:
+  id: pin
+  file: pin.step
+fixed:
+  id: obstacle
+  file: obstacle.step
+motion:
+  kind: revolute
+  origin_mm: [0.0, 0.0, 0.0]
+  axis: [0.0, 0.0, 1.0]
+  start_deg: 0.0
+  end_deg: 1.0
+sampling:
+  mode: adaptive
+  max_depth: 8
+  max_evaluations: 4097
+  min_span_deg: 0.0001
+checks:
+  required_gap_mm: 0.05
+  numerical_allowance_mm: 0.000001
+  contact_band_mm: 0.000001
+  volume_tolerance_mm3: 0.000000001

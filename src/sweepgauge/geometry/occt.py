@@ -1,0 +1,689 @@
+"""Open CASCADE backend. All native objects stay inside this module."""
+
+from __future__ import annotations
+
+import contextlib
+import math
+import os
+import sys
+from collections.abc import Iterator
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+from typing import Any
+
+from ..errors import BackendUnavailableError, InputError
+from ..model import Config, PartRef, RawMeasurement, WitnessPoint
+from ..motion import enclosing_radius, pose_matrix, scale
+from .protocol import ImportMetadata, PreparedGeometry
+
+OCP_DISTRIBUTION = "cadquery-ocp-novtk"
+_RADIUS_PADDING_MM = 1e-6
+
+# Adaptive Gauss integration for a common solid. `Eps` is a *relative* target
+# and the returned estimate is relative; neither is the dimensional
+# `volume_tolerance_mm3` classification cutoff.
+VOLUME_INTEGRATION_EPS_REL = 1e-9
+VOLUME_INTEGRATION_MAX_ESTIMATE = 1e-6
+
+
+def available() -> bool:
+    try:
+        import OCP  # noqa: F401
+    except Exception:
+        return False
+    return True
+
+
+def require_available() -> None:
+    if not available():
+        raise BackendUnavailableError(
+            "OCCT backend is unavailable; STEP operations are blocked",
+            remediation=(
+                f"Install {OCP_DISTRIBUTION}==8.0.1.1.0 into the project environment. "
+                "Pure planning and configuration checks still work without it."
+            ),
+        )
+
+
+def backend_version() -> str:
+    try:
+        return version(OCP_DISTRIBUTION)
+    except PackageNotFoundError:
+        return "unavailable"
+
+
+@contextlib.contextmanager
+def quiet_native_stdout() -> Iterator[None]:
+    """Redirect fd 1 so native C-level OCCT writes cannot corrupt JSON stdout."""
+    sys.stdout.flush()
+    saved = os.dup(1)
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    try:
+        os.dup2(devnull, 1)
+        yield
+    finally:
+        # POSIX stdio can buffer OCCT transfer messages until after fd 1 is restored.
+        # Python's flush alone does not drain the C runtime.
+        if os.name == "posix":
+            import ctypes
+
+            ctypes.CDLL(None).fflush(None)
+        sys.stdout.flush()
+        os.dup2(saved, 1)
+        os.close(saved)
+        os.close(devnull)
+
+
+def _occt() -> Any:
+    """Return the native API surface used by this adapter, imported lazily."""
+    require_available()
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
+    from OCP.BRepBndLib import BRepBndLib
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+    from OCP.BRepGProp import BRepGProp
+    from OCP.collections import Sequence_TCollection_AsciiString
+    from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
+    from OCP.GProp import GProp_GProps
+    from OCP.IFSelect import IFSelect_RetDone
+    from OCP.ShapeAnalysis import ShapeAnalysis_ShapeTolerance
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_SHAPE, TopAbs_SOLID, TopAbs_VERTEX
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    return {
+        "Bnd_Box": Bnd_Box,
+        "BRep_Tool": BRep_Tool,
+        "BRepAlgoAPI_Common": BRepAlgoAPI_Common,
+        "BRepBndLib": BRepBndLib,
+        "BRepBuilderAPI_Transform": BRepBuilderAPI_Transform,
+        "BRepCheck_Analyzer": BRepCheck_Analyzer,
+        "BRepExtrema_DistShapeShape": BRepExtrema_DistShapeShape,
+        "BRepGProp": BRepGProp,
+        "GProp_GProps": GProp_GProps,
+        "IFSelect_RetDone": IFSelect_RetDone,
+        "STEPControl_AsIs": STEPControl_AsIs,
+        "STEPControl_Reader": STEPControl_Reader,
+        "STEPControl_Writer": STEPControl_Writer,
+        "TopAbs_EDGE": TopAbs_EDGE,
+        "TopAbs_FACE": TopAbs_FACE,
+        "TopAbs_SOLID": TopAbs_SOLID,
+        "TopAbs_VERTEX": TopAbs_VERTEX,
+        "TopAbs_SHAPE": TopAbs_SHAPE,
+        "TopExp_Explorer": TopExp_Explorer,
+        "ShapeAnalysis_ShapeTolerance": ShapeAnalysis_ShapeTolerance,
+        "TopoDS": TopoDS,
+        "Sequence_TCollection_AsciiString": Sequence_TCollection_AsciiString,
+        "gp_Ax1": gp_Ax1,
+        "gp_Dir": gp_Dir,
+        "gp_Pnt": gp_Pnt,
+        "gp_Trsf": gp_Trsf,
+        "gp_Vec": gp_Vec,
+    }
+
+
+def _count_subshapes(shape: Any, kind: Any, OCP: Any) -> int:
+    ex = OCP["TopExp_Explorer"](shape, kind)
+    count = 0
+    while ex.More():
+        count += 1
+        ex.Next()
+    return count
+
+
+def _volume(shape: Any, api: dict[str, Any]) -> float:
+    props = api["GProp_GProps"]()
+    estimate = float(
+        api["BRepGProp"].VolumeProperties_s(shape, props, VOLUME_INTEGRATION_EPS_REL, True, False)
+    )
+    if not 0 <= estimate <= VOLUME_INTEGRATION_MAX_ESTIMATE:
+        raise InputError("Unable to integrate closed solid volume reliably")
+    return float(props.Mass())
+
+
+_TOLERANCE_AGREEMENT_REL = 1e-6
+_TOLERANCE_AGREEMENT_ABS = 1e-12
+TOLERANCE_METHOD = (
+    "ShapeAnalysis_ShapeTolerance(mode=max, TopAbs_SHAPE) cross-checked with "
+    "BRep_Tool.Tolerance_s on TopoDS face/edge/vertex subshapes"
+)
+
+
+def _precision_error(
+    part: PartRef,
+    reason: str,
+    *,
+    tolerance: Any = None,
+    allowance: Any = None,
+    declared_uncertainty: Any = None,
+    remediation: str | None = None,
+) -> InputError:
+    details: dict[str, Any] = {
+        "part_id": part.id,
+        "file": part.file,
+        "unit": "mm",
+        "reason": reason,
+    }
+    if tolerance is not None:
+        details["model_tolerance_mm"] = tolerance
+    if declared_uncertainty is not None:
+        details["step_uncertainty_mm"] = declared_uncertainty
+    if allowance is not None:
+        details["requested_allowance_mm"] = allowance
+    message = (
+        f"{part.id} ({part.file}): {reason}. "
+        f"Unit mm; model tolerance {tolerance!r}; STEP uncertainty {declared_uncertainty!r}; "
+        f"requested numerical allowance {allowance!r}."
+    )
+    return InputError(
+        message,
+        code="PRECISION_UNSUPPORTED",
+        location=part.file,
+        remediation=remediation
+        or (
+            "check the source geometry and export settings, then provide a verified "
+            "millimetre uncertainty and an adequate numerical allowance"
+        ),
+        details=details,
+    )
+
+
+def _max_topology_tolerance(shape: Any, part: PartRef, api: dict[str, Any]) -> float:
+    """Maximum face/edge/vertex tolerance in mm, with an independent typed cross-check."""
+    try:
+        sat = float(api["ShapeAnalysis_ShapeTolerance"]().Tolerance(shape, 1, api["TopAbs_SHAPE"]))
+    except Exception as exc:
+        raise _precision_error(
+            part,
+            f"topology tolerance query failed ({type(exc).__name__})",
+            remediation="re-export the solid with valid topology and a measurable tolerance",
+        ) from exc
+    typed = 0.0
+    found = 0
+    try:
+        for kind, cast in (
+            (api["TopAbs_FACE"], api["TopoDS"].Face),
+            (api["TopAbs_EDGE"], api["TopoDS"].Edge),
+            (api["TopAbs_VERTEX"], api["TopoDS"].Vertex),
+        ):
+            explorer = api["TopExp_Explorer"](shape, kind)
+            while explorer.More():
+                value = float(api["BRep_Tool"].Tolerance_s(cast(explorer.Current())))
+                if not math.isfinite(value) or value <= 0:
+                    raise ValueError("invalid subshape tolerance")
+                typed = max(typed, value)
+                found += 1
+                explorer.Next()
+    except Exception as exc:
+        raise _precision_error(
+            part,
+            f"typed subshape tolerance query failed ({type(exc).__name__})",
+            remediation="re-export the solid with valid face, edge and vertex topology",
+        ) from exc
+    if (
+        found == 0
+        or not (sat > 0.0)
+        or not (typed > 0.0)
+        or not math.isfinite(sat)
+        or not math.isfinite(typed)
+    ):
+        raise _precision_error(
+            part,
+            "no finite positive topology tolerance evidence",
+            tolerance=sat,
+            remediation="re-export the solid with measurable subshape tolerances",
+        )
+    if not math.isclose(sat, typed, rel_tol=_TOLERANCE_AGREEMENT_REL, abs_tol=_TOLERANCE_AGREEMENT_ABS):
+        raise _precision_error(
+            part,
+            "two tolerance probes disagree; precision evidence is ambiguous",
+            tolerance=sat,
+            declared_uncertainty=typed,
+            remediation="use a STEP file whose topology tolerances are consistently declared",
+        )
+    return max(sat, typed)
+
+
+def _step_uncertainty_mm(part: PartRef, reader: Any, api: dict[str, Any], system_unit: float) -> float | None:
+    """Declared STEP length uncertainty in mm, extracted from typed model entities."""
+    model = reader.StepModel()
+    values: list[float] = []
+    try:
+        for index in range(1, model.NbEntities() + 1):
+            entity = model.Entity(index)
+            if not hasattr(entity, "NbUncertainty"):
+                continue
+            for i in range(1, entity.NbUncertainty() + 1):
+                measure = entity.UncertaintyValue(i)
+                if measure.ValueComponentMember().Name() != "LENGTH_MEASURE":
+                    continue
+                unit = measure.UnitComponent().Value()
+                if (
+                    unit.DynamicType().Name() != "StepBasic_SiUnitAndLengthUnit"
+                    or not unit.HasPrefix()
+                    or unit.Prefix().name != "StepBasic_spMilli"
+                    or unit.Name().name != "StepBasic_sunMetre"
+                ):
+                    return None
+                value = float(measure.ValueComponent()) * system_unit
+                if not math.isfinite(value) or value <= 0:
+                    return None
+                values.append(value)
+    except Exception:
+        return None
+    distinct = sorted(set(round(value, 18) for value in values))
+    if not distinct:
+        return None
+    if len(distinct) > 1:
+        raise _precision_error(
+            part,
+            "multiple conflicting STEP length uncertainty declarations",
+            declared_uncertainty=distinct,
+            remediation="export with a single unambiguous global length uncertainty",
+        )
+    return values[0]
+
+
+def _enforce_precision_policy(
+    moving: ImportMetadata, fixed: ImportMetadata, allowance: float
+) -> dict[str, Any]:
+    """Reject allowances below the documented conservative tolerance floor."""
+    floors: dict[str, float] = {}
+    for meta in (moving, fixed):
+        part = PartRef(Path(meta.file), meta.id, meta.file, meta.sha256)
+        top = meta.max_topology_tolerance_mm
+        uncertainty = meta.step_uncertainty_mm
+        if top is None or not math.isfinite(top) or top <= 0.0:
+            raise _precision_error(
+                part,
+                "missing or invalid maximum topology tolerance",
+                tolerance=top,
+                declared_uncertainty=uncertainty,
+                allowance=allowance,
+            )
+        if uncertainty is None or not math.isfinite(uncertainty) or uncertainty <= 0.0:
+            raise _precision_error(
+                part,
+                "missing or invalid STEP length uncertainty declaration",
+                tolerance=top,
+                declared_uncertainty=uncertainty,
+                allowance=allowance,
+            )
+        floors[meta.id] = max(top, uncertainty)
+    total = floors[moving.id] + floors[fixed.id]
+    if allowance < total:
+        raise InputError(
+            f"{moving.id} ({moving.file}) and {fixed.id} ({fixed.file}): numerical allowance "
+            f"{allowance!r} mm is below the conservative two-part tolerance floor {total!r} mm. "
+            "Unit mm; per-part floors " + ", ".join(f"{k}={v!r} mm" for k, v in floors.items()) + ".",
+            code="PRECISION_UNSUPPORTED",
+            location=f"{moving.file}, {fixed.file}",
+            remediation=(
+                f"set numerical_allowance_mm to at least {total!r} mm "
+                "(sum of the per-part floors) or use a more accurate source model"
+            ),
+            details={
+                "part_ids": [moving.id, fixed.id],
+                "unit": "mm",
+                "requested_allowance_mm": allowance,
+                "per_part_floor_mm": floors,
+                "minimum_admissible_allowance_mm": total,
+            },
+        )
+    return {"per_part_floor_mm": floors, "minimum_admissible_allowance_mm": total}
+
+
+def _load_part(part: PartRef, api: dict[str, Any]) -> tuple[Any, ImportMetadata]:
+    reader = api["STEPControl_Reader"]()
+    try:
+        with quiet_native_stdout():
+            status = reader.ReadFile(str(part.path))
+    except Exception as exc:
+        raise InputError(
+            f"could not read STEP file {part.file}: {type(exc).__name__}",
+            location=part.file,
+            remediation="verify the file is a valid STEP export and not empty",
+        ) from exc
+    if status != api["IFSelect_RetDone"]:
+        raise InputError(
+            f"STEP reader rejected {part.file}",
+            location=part.file,
+            remediation="re-export the file as STEP AP203/AP214",
+        )
+    roots = reader.NbRootsForTransfer()
+    if roots != 1:
+        raise InputError(
+            f"{part.file} has {roots} transfer roots; export exactly one solid in the world frame",
+            location=part.file,
+            remediation="export just this part as one solid from the original assembly frame",
+        )
+    with quiet_native_stdout():
+        transferred = reader.TransferRoots()
+    if transferred != 1 or reader.NbShapes() != 1:
+        raise InputError(
+            f"{part.file} transferred {transferred} roots into "
+            f"{reader.NbShapes()} shapes; expected one solid",
+            location=part.file,
+            remediation="remove extra geometry and export a single solid",
+        )
+
+    length_names = api["Sequence_TCollection_AsciiString"]()
+    angle_names = api["Sequence_TCollection_AsciiString"]()
+    solid_names = api["Sequence_TCollection_AsciiString"]()
+    reader.FileUnits(length_names, angle_names, solid_names)
+    declared = tuple(length_names.Value(i).ToCString() for i in range(1, length_names.Length() + 1))
+    system_unit = float(reader.SystemLengthUnit())
+    mm_names = {"millimetre", "millimeter", "mm"}
+    if (
+        not declared
+        or any(name.lower() not in mm_names for name in declared)
+        or abs(system_unit - 1.0) > 1e-9
+    ):
+        raise InputError(
+            f"{part.file} does not declare unambiguous millimetre units "
+            f"(declared={list(declared)}, system_length_unit={system_unit})",
+            location=part.file,
+            remediation="re-export with explicit millimetre units; "
+            "automatic unit conversion is intentionally disabled",
+        )
+
+    shape = reader.OneShape()
+    if shape.IsNull():
+        raise InputError(f"{part.file} produced a null shape", location=part.file)
+    ocp = api
+    solids = _count_subshapes(shape, api["TopAbs_SOLID"], ocp)
+    if solids == 0:
+        raise InputError(
+            f"{part.file} contains no solid (face-only or wire-only input is rejected)",
+            location=part.file,
+            remediation="export a closed solid, not a shell, face or wire",
+        )
+    if solids > 1:
+        raise InputError(
+            f"{part.file} contains {solids} solids; v1 accepts exactly one solid per file",
+            location=part.file,
+            remediation="export just this part as one solid in the original assembly frame",
+        )
+    warnings: list[str] = []
+    for kind, label in (
+        (api["TopAbs_FACE"], "faces"),
+        (api["TopAbs_EDGE"], "edges"),
+        (api["TopAbs_VERTEX"], "vertices"),
+    ):
+        whole = _count_subshapes(shape, kind, ocp)
+        in_solid = 0
+        ex = api["TopExp_Explorer"](shape, api["TopAbs_SOLID"])
+        while ex.More():
+            in_solid += _count_subshapes(ex.Current(), kind, ocp)
+            ex.Next()
+        if whole != in_solid:
+            warnings.append(f"{whole - in_solid} independent {label} outside the single solid")
+    if warnings:
+        raise InputError(
+            f"{part.file} contains extra free geometry: " + "; ".join(warnings),
+            location=part.file,
+            remediation="delete leftover construction geometry before export",
+        )
+    if not api["BRepCheck_Analyzer"](shape).IsValid():
+        raise InputError(
+            f"{part.file} has invalid topology",
+            location=part.file,
+            remediation="repair or re-export the solid; automatic healing is not performed",
+        )
+    vol = _volume(shape, api)
+    if not math.isfinite(vol) or vol <= 0.0:
+        raise InputError(f"{part.file} has nonpositive or nonfinite solid volume", location=part.file)
+    box = api["Bnd_Box"]()
+    api["BRepBndLib"].Add_s(shape, box, False)
+    bounds = (box.GetXMin(), box.GetYMin(), box.GetZMin(), box.GetXMax(), box.GetYMax(), box.GetZMax())
+    if not all(math.isfinite(v) for v in bounds) or not (
+        bounds[0] <= bounds[3] and bounds[1] <= bounds[4] and bounds[2] <= bounds[5]
+    ):
+        raise InputError(f"{part.file} has an invalid bounding box", location=part.file)
+    tol = _max_topology_tolerance(shape, part, api)
+    uncertainty = _step_uncertainty_mm(part, reader, api, system_unit)
+    meta = ImportMetadata(
+        id=part.id,
+        file=part.file,
+        sha256=part.digest,
+        normalized_units="mm",
+        declared_units=declared,
+        system_length_unit=system_unit,
+        solid_count=solids,
+        volume_mm3=vol,
+        aabb_mm=tuple(float(v) for v in bounds),  # type: ignore[arg-type]
+        model_tolerance_mm=tol,
+        warnings=tuple(warnings),
+        transfer_count=transferred,
+        root_count=roots,
+        max_topology_tolerance_mm=tol,
+        step_uncertainty_mm=uncertainty,
+        tolerance_method=TOLERANCE_METHOD,
+    )
+    return shape, meta
+
+
+class OcctBackend:
+    name = "occt"
+
+    def prepare(self, config: Config) -> PreparedGeometry:
+        api = _occt()
+        moving, moving_meta = _load_part(config.moving, api)
+        fixed, fixed_meta = _load_part(config.fixed, api)
+        precision = _enforce_precision_policy(moving_meta, fixed_meta, config.checks.numerical_allowance_mm)
+        radius: float | None = None
+        if config.motion.kind == "revolute":
+            radius = enclosing_radius(moving_meta.aabb_mm, config.motion.origin_mm, config.motion.axis)
+            padding = _RADIUS_PADDING_MM + (moving_meta.max_topology_tolerance_mm or 0.0)
+            radius += padding
+        return PreparedGeometry(
+            radius_mm=radius,
+            moving=moving_meta,
+            fixed=fixed_meta,
+            native={
+                "moving": moving,
+                "fixed": fixed,
+                "api": api,
+                "config": config,
+                "precision": precision,
+            },
+        )
+
+    def _place(self, prepared: PreparedGeometry, q: float) -> Any:
+        api = prepared.native["api"]
+        config: Config = prepared.native["config"]
+        gp_Pnt, gp_Dir, gp_Trsf, gp_Vec = api["gp_Pnt"], api["gp_Dir"], api["gp_Trsf"], api["gp_Vec"]
+        gp_Ax1 = api["gp_Ax1"]
+        trsf = gp_Trsf()
+        if config.motion.kind == "revolute":
+            ax = gp_Ax1(gp_Pnt(*config.motion.origin_mm), gp_Dir(*config.motion.axis))
+            trsf.SetRotation(ax, math.radians(q))
+        else:
+            trsf.SetTranslation(gp_Vec(*scale(config.motion.axis, q)))
+        return api["BRepBuilderAPI_Transform"](prepared.native["moving"], trsf, True).Shape()
+
+    def measure(self, prepared: PreparedGeometry, q: float, pose_id: str) -> RawMeasurement:
+        api = prepared.native["api"]
+        config: Config = prepared.native["config"]
+        transform = pose_matrix(config.motion, q)
+        flags: list[str] = []
+        distance: float | None = None
+        inner: bool | None = None
+        witness: WitnessPoint | None = None
+        volume: float | None = None
+        volume_estimate: float | None = None
+        volume_unresolved = False
+        ok = True
+        error: str | None = None
+        reason: str | None = None
+        try:
+            moved = self._place(prepared, q)
+            extrema = api["BRepExtrema_DistShapeShape"](moved, prepared.native["fixed"])
+            if not extrema.IsDone() or extrema.NbSolution() < 1:
+                ok, error, reason = (
+                    False,
+                    "DISTANCE_QUERY_FAILED",
+                    "extrema query did not complete or had no solution",
+                )
+            else:
+                value = float(extrema.Value())
+                if not math.isfinite(value) or value < 0.0:
+                    ok, error, reason = False, "NONFINITE_DISTANCE", "extrema returned an invalid distance"
+                else:
+                    distance = value
+                    inner = bool(extrema.InnerSolution())
+                    p1 = extrema.PointOnShape1(1)
+                    p2 = extrema.PointOnShape2(1)
+                    w1 = (float(p1.X()), float(p1.Y()), float(p1.Z()))
+                    w2 = (float(p2.X()), float(p2.Y()), float(p2.Z()))
+                    sep = math.dist(w1, w2)
+                    if math.isfinite(sep) and abs(sep - value) <= max(1e-6, value * 1e-6):
+                        witness = WitnessPoint(moving=w1, fixed=w2)
+                    else:
+                        flags.append("WITNESS_UNAVAILABLE")
+        except Exception as exc:
+            ok, error, reason = False, f"DISTANCE_EXCEPTION:{type(exc).__name__}", str(exc)[:200]
+        try:
+            if "moved" in locals():
+                common = api["BRepAlgoAPI_Common"](moved, prepared.native["fixed"])
+                if not common.IsDone():
+                    ok, error, reason = (
+                        False,
+                        "COMMON_QUERY_FAILED",
+                        "boolean common operation did not complete",
+                    )
+                else:
+                    result = common.Shape()
+                    if result.IsNull():
+                        volume_unresolved = True
+                        flags.append("COMMON_NULL")
+                    elif not api["BRepCheck_Analyzer"](result).IsValid():
+                        flags.append("COMMON_INVALID_TOPOLOGY")
+                        volume_unresolved = True
+                    elif _count_subshapes(result, api["TopAbs_SOLID"], api) == 0:
+                        if _count_subshapes(result, api["TopAbs_FACE"], api) == 0:
+                            volume = 0.0
+                            flags.append("COMMON_EMPTY")
+                        else:
+                            flags.append("COMMON_NO_SOLID")
+                            volume_unresolved = True
+                    else:
+                        props = api["GProp_GProps"]()
+                        estimate = float(
+                            api["BRepGProp"].VolumeProperties_s(
+                                result, props, VOLUME_INTEGRATION_EPS_REL, True, False
+                            )
+                        )
+                        v = float(props.Mass())
+                        # Some trimmed cylindrical faces return a large quadrature
+                        # estimate even when the integral is stable. Require an
+                        # independently converged rule AND agreement in mass.
+                        if math.isfinite(estimate) and estimate > VOLUME_INTEGRATION_MAX_ESTIMATE and v > 0:
+                            retry = api["GProp_GProps"]()
+                            alt = float(
+                                api["BRepGProp"].VolumePropertiesGK_s(
+                                    result, retry, VOLUME_INTEGRATION_EPS_REL, True
+                                )
+                            )
+                            mass = float(retry.Mass())
+                            if (
+                                0 <= alt <= VOLUME_INTEGRATION_MAX_ESTIMATE
+                                and math.isfinite(mass)
+                                and mass > 0
+                                and math.isclose(mass, v, rel_tol=VOLUME_INTEGRATION_MAX_ESTIMATE)
+                            ):
+                                estimate = max(alt, abs(v - mass) / mass)
+                                v = mass
+                                flags.append("VOLUME_GK_CROSSCHECK")
+                        if (
+                            not math.isfinite(estimate)
+                            or not 0 <= estimate <= VOLUME_INTEGRATION_MAX_ESTIMATE
+                        ):
+                            flags.append("VOLUME_NOT_CONVERGED")
+                            volume_unresolved = True
+                        elif not math.isfinite(v) or v < 0.0:
+                            flags.append("NONFINITE_VOLUME")
+                            volume_unresolved = True
+                        elif v > min(prepared.moving.volume_mm3, prepared.fixed.volume_mm3) + 1e-6:
+                            flags.append("IMPLAUSIBLE_VOLUME")
+                            volume_unresolved = True
+                        else:
+                            volume = v
+                            volume_estimate = estimate
+        except Exception as exc:
+            ok, error, reason = False, f"COMMON_EXCEPTION:{type(exc).__name__}", str(exc)[:200]
+            volume_unresolved = True
+        if volume_unresolved and error is None:
+            error = "VOLUME_UNRESOLVED"
+            reason = "common-volume integration did not produce trustworthy evidence"
+        return RawMeasurement(
+            pose_id=pose_id,
+            q=q,
+            distance_mm=distance,
+            common_volume_mm3=volume,
+            inner_solution=inner,
+            witness=witness,
+            query_ok=ok,
+            error_code=error,
+            reason=reason,
+            transform=transform,
+            quality_flags=tuple(flags),
+            volume_integration_estimate=volume_estimate,
+            volume_unresolved=volume_unresolved,
+        )
+
+    def export_pose(self, prepared: PreparedGeometry, q: float, moving_path: Path, fixed_path: Path) -> None:
+        api = prepared.native["api"]
+        moving_path.parent.mkdir(parents=True, exist_ok=True)
+        fixed_path.parent.mkdir(parents=True, exist_ok=True)
+        moved = self._place(prepared, q)
+        with quiet_native_stdout():
+            for shape, path in ((moved, moving_path), (prepared.native["fixed"], fixed_path)):
+                writer = api["STEPControl_Writer"]()
+                if writer.Transfer(shape, api["STEPControl_AsIs"]) != api["IFSelect_RetDone"]:
+                    raise InputError(f"failed to export pose STEP: {path.name}", location=str(path))
+                if writer.Write(str(path)) != api["IFSelect_RetDone"]:
+                    raise InputError(f"failed to write pose STEP: {path.name}", location=str(path))
+
+
+def write_synthetic_step(path: Path, shape: Any) -> None:
+    """Write a synthetic fixture with native stdout suppressed."""
+    api = _occt()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with quiet_native_stdout():
+        writer = api["STEPControl_Writer"]()
+        if writer.Transfer(shape, api["STEPControl_AsIs"]) != api["IFSelect_RetDone"]:
+            raise InputError("fixture transfer failed", location=path.name)
+        if writer.Write(str(path)) != api["IFSelect_RetDone"]:
+            raise InputError("fixture write failed", location=path.name)
+
+
+def self_test() -> dict[str, Any]:
+    """Minimal native self-test: box volume and a known separation."""
+    try:
+        api = _occt()
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+
+        box = BRepPrimAPI_MakeBox(1, 2, 3).Shape()
+        vol = _volume(box, api)
+        from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+        from OCP.gp import gp_Trsf, gp_Vec
+
+        t = gp_Trsf()
+        t.SetTranslation(gp_Vec(4, 0, 0))
+        moved = BRepBuilderAPI_Transform(box, t, True).Shape()
+        extrema = api["BRepExtrema_DistShapeShape"](moved, box)
+        gap = float(extrema.Value()) if extrema.IsDone() else None
+        return {
+            "box_volume_mm3": vol,
+            "volume_ok": abs(vol - 6.0) <= 1e-9,
+            "separation_mm": gap,
+            "separation_ok": gap is not None and abs(gap - 3.0) <= 1e-9,
+            "passed": abs(vol - 6.0) <= 1e-9 and gap is not None and abs(gap - 3.0) <= 1e-9,
+        }
+    except Exception as exc:
+        return {"passed": False, "error": f"{type(exc).__name__}: {str(exc)[:200]}"}

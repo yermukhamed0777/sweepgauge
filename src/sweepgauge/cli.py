@@ -1,0 +1,378 @@
+"""Command line interface. The only layer that prints or chooses exit codes."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, NoReturn, cast
+
+from .analysis import TOOL_VERSION, Result, analyze, write_report
+from .config import load_config
+from .errors import CliSyntaxError, OutputError, PoseRangeError, SweepGaugeError
+from .model import classify_measurement, sanitize
+
+STATUS_ERROR = "ERROR"
+
+
+class JsonParser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        raise CliSyntaxError(
+            message, location="command line", remediation="run with --help for valid arguments"
+        )
+
+
+@dataclass
+class CommandOutcome:
+    code: int
+    payload: dict[str, Any] | None
+    text: str = ""
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = JsonParser(
+        prog="sweepgauge", description="Single-axis STEP clearance verification with interval evidence"
+    )
+    p.add_argument("--json", action="store_true", help="emit one strict JSON document on stdout")
+    p.add_argument("--version", action="store_true", help="print the local version")
+    sub = p.add_subparsers(dest="command", parser_class=JsonParser)
+
+    d = sub.add_parser("doctor", help="report backend availability and a minimal self-test")
+    d.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
+
+    ex = sub.add_parser("example", help="create original synthetic STEP fixtures and configs")
+    ex.add_argument("name", choices=["rotor", "control", "slider", "hinge", "rocker"])
+    ex.add_argument("--out", required=True, help="new output directory")
+    ex.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
+
+    v = sub.add_parser("validate", help="parse and validate a configuration and its two solids")
+    v.add_argument("config", help="path to a YAML or JSON configuration")
+    v.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
+
+    c = sub.add_parser("check", help="run the engineering clearance gate")
+    c.add_argument("config", help="path to a YAML or JSON configuration")
+    c.add_argument("--out", required=True, help="new output directory for the report")
+    c.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
+
+    view = sub.add_parser("view", help="export measured 3D playback as a self-contained HTML file")
+    view.add_argument("config", help="primary YAML or JSON config")
+    view.add_argument("--compare", help="optional second config with the same motion and checks")
+    view.add_argument("--frames", type=int, default=65, help="uniform measured poses (3 to 361)")
+    view.add_argument("--out", required=True, help="new .html file")
+    view.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
+
+    pose = sub.add_parser("pose", help="export the two parts at one absolute pose")
+    pose.add_argument("config", help="path to a YAML or JSON configuration")
+    pose.add_argument("--at", required=True, type=float, help="pose coordinate in the config's unit")
+    pose.add_argument("--out", required=True, help="new output directory for the exported pose")
+    pose.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
+    return p
+
+
+def _error_payload(exc: SweepGaugeError, command: str | None) -> dict[str, Any]:
+    return cast(
+        dict[str, Any],
+        sanitize(
+            {
+                "schema_version": 1,
+                "status": STATUS_ERROR,
+                "command": command or "cli",
+                "error": exc.to_dict(),
+            }
+        ),
+    )
+
+
+def _prepare_output(out_raw: str, sources: list[Path]) -> Path:
+    out = Path(out_raw).resolve()
+    if out == Path.cwd() or out == sources[0].parent.resolve():
+        raise OutputError("output directory would overwrite the input directory", location=str(out))
+    if any(out == src.resolve() for src in sources):
+        raise OutputError("output would replace a source CAD file", location=str(out))
+    if out.exists():
+        if not out.is_dir() or any(out.iterdir()):
+            raise OutputError(
+                "output directory exists and is not empty",
+                location=str(out),
+                remediation="choose a new directory",
+            )
+        out.rmdir()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    return out
+
+
+def _doctor(args: argparse.Namespace) -> CommandOutcome:
+    from .geometry.occt import available, backend_version, self_test
+
+    avail = available()
+    test = self_test() if avail else {"passed": False, "skipped": True, "reason": "backend unavailable"}
+    payload = {
+        "schema_version": 1,
+        "tool": {"name": "sweepgauge", "version": TOOL_VERSION},
+        "backend": {"distribution": "cadquery-ocp-novtk", "version": backend_version(), "available": avail},
+        "self_test": test,
+        "pure_api": {"load_config": True, "analyze": True, "write_report": True},
+    }
+    text = (
+        f"sweepgauge {TOOL_VERSION} | backend "
+        f"{backend_version()} ({'available' if avail else 'unavailable'}) | "
+        f"self-test {'pass' if test.get('passed') else 'fail/skip'}"
+    )
+    return CommandOutcome(0, payload, text)
+
+
+def _example(args: argparse.Namespace) -> CommandOutcome:
+    from .examples import generate_example
+
+    out = Path(args.out).resolve()
+    if out.exists() and any(out.iterdir()):
+        raise OutputError(
+            "output directory exists and is not empty",
+            location=str(out),
+            remediation="choose a new directory",
+        )
+    files = generate_example(args.name, out)
+    payload = {
+        "schema_version": 1,
+        "status": "OK",
+        "example": args.name,
+        "out": out.name,
+        "files": [p.name for p in files],
+    }
+    return CommandOutcome(0, payload, f"created {len(files)} files for example '{args.name}' in {out.name}")
+
+
+def _validate(args: argparse.Namespace) -> CommandOutcome:
+    from .geometry.occt import OcctBackend
+
+    config = load_config(args.config)
+    backend = OcctBackend()
+    prepared = backend.prepare(config)
+    payload = sanitize(
+        {
+            "schema_version": 1,
+            "status": "OK",
+            "config": config.normalized(),
+            "inputs": {
+                "moving": prepared.moving,
+                "fixed": prepared.fixed,
+            },
+            "motion": config.motion.normalized(),
+            "sweep_not_run": True,
+        }
+    )
+    ranges = ", ".join(
+        f"{k}: AABB={[round(v, 6) for v in getattr(prepared, k).aabb_mm]}" for k in ("moving", "fixed")
+    )
+    return CommandOutcome(0, payload, f"validated {config.name}; {ranges}")
+
+
+def _check(args: argparse.Namespace) -> CommandOutcome:
+    config = load_config(args.config)
+    out = _prepare_output(args.out, [config.moving.path, config.fixed.path])
+    result: Result = analyze(config)
+    write_report(result, out)
+    payload = sanitize({"schema_version": 1, **result.to_json_ready()})
+    text = (
+        f"{result.status} (exit {result.exit_code}) | required gap "
+        f"{config.checks.required_gap_mm:g} mm | smallest sampled gap "
+        f"{_fmt_num(result.extrema.get('min_sampled_reliable_gap_mm'))} mm | "
+        f"unresolved leaves {result.counts['unresolved_leaves']} | "
+        f"uniform unscreened {result.counts['uniform_leaves']} | "
+        f"witness leaves {result.counts['witness_leaves']} | "
+        f"report {out}"
+    )
+    return CommandOutcome(result.exit_code, payload, text)
+
+
+def _fmt_num(value: Any) -> str:
+    return "n/a" if value is None else f"{float(value):.9g}"
+
+
+def _pose(args: argparse.Namespace) -> CommandOutcome:
+    from .geometry.occt import OcctBackend, _load_part, _occt
+    from .geometry.protocol import PreparedGeometry
+
+    config = load_config(args.config)
+    q = args.at
+    if not math.isfinite(q) or not (config.motion.start <= q <= config.motion.end):
+        raise PoseRangeError(
+            f"pose {q} is outside [{config.motion.start}, {config.motion.end}] "
+            f"{config.motion.coordinate_unit}",
+            location="--at",
+            remediation="choose a coordinate within the configured range",
+        )
+    out = _prepare_output(args.out, [config.moving.path, config.fixed.path])
+    backend = OcctBackend()
+    prepared = backend.prepare(config)
+    moving_path, fixed_path = out / "moving.step", out / "fixed.step"
+    backend.export_pose(prepared, q, moving_path, fixed_path)
+
+    raw = backend.measure(prepared, q, "p0001")
+    finding = classify_measurement(raw, config.checks)
+    api = _occt()
+    reimport_note: dict[str, Any] = {}
+    try:
+        import hashlib
+
+        from .model import PartRef
+
+        def ref(path: Path, ident: str) -> PartRef:
+            return PartRef(path, ident, path.name, hashlib.sha256(path.read_bytes()).hexdigest())
+
+        mv, mm = _load_part(ref(moving_path, config.moving.id), api)
+        fx, fm = _load_part(ref(fixed_path, config.fixed.id), api)
+        return_prepared = PreparedGeometry(
+            radius_mm=prepared.radius_mm,
+            moving=mm,
+            fixed=fm,
+            native={"moving": mv, "fixed": fx, "api": api, "config": config},
+        )
+        # The exported moving part already carries the pose in its STEP placement.
+        # Measuring the reimported pair at q=0 avoids applying the transform twice.
+        repeat = classify_measurement(backend.measure(return_prepared, 0.0, "p0002"), config.checks)
+        d1, d2 = finding.raw_distance_mm, repeat.raw_distance_mm
+        v1, v2 = finding.common_volume_mm3, repeat.common_volume_mm3
+        gap_delta = None if d1 is None or d2 is None else abs(d1 - d2)
+        vol_delta = None if v1 is None or v2 is None else abs(v1 - v2)
+        tolerance = 1e-4
+        reimport_note = {
+            "performed": True,
+            "gap_delta_mm": gap_delta,
+            "volume_delta_mm3": vol_delta,
+            "io_tolerance_mm": tolerance,
+            "reproduced": (
+                gap_delta is not None
+                and gap_delta <= tolerance
+                and vol_delta is not None
+                and vol_delta <= tolerance
+            ),
+        }
+    except Exception as exc:
+        reimport_note = {
+            "performed": True,
+            "error": f"{type(exc).__name__}: {str(exc)[:200]}",
+            "reproduced": False,
+        }
+
+    payload = sanitize(
+        {
+            "schema_version": 1,
+            "status": "OK",
+            "command": "pose",
+            "config": config.normalized(),
+            "at": q,
+            "q_unit": config.motion.coordinate_unit,
+            "finding": finding,
+            "files": {"moving": moving_path.name, "fixed": fixed_path.name},
+            "note": "These exports represent the sampled pose only, not a swept range.",
+            "reimport_check": reimport_note,
+        }
+    )
+    (out / "pose.json").write_text(
+        json.dumps(sanitize(payload), indent=2, ensure_ascii=True, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+    if reimport_note.get("performed") and not reimport_note.get("reproduced", False):
+        return CommandOutcome(
+            2, {**payload, "status": STATUS_ERROR}, "pose reimport did not reproduce the measurement"
+        )
+    return CommandOutcome(0, payload, f"exported pose {q:g} {config.motion.coordinate_unit} to {out.name}")
+
+
+def _dispatch(args: argparse.Namespace) -> CommandOutcome:
+    if args.command == "doctor":
+        return _doctor(args)
+    if args.command == "example":
+        return _example(args)
+    if args.command == "validate":
+        return _validate(args)
+    if args.command == "check":
+        return _check(args)
+    if args.command == "view":
+        from .viewer import write_viewer
+
+        payload = write_viewer(
+            load_config(args.config),
+            Path(args.out),
+            load_config(args.compare) if args.compare else None,
+            args.frames,
+        )
+        return CommandOutcome(0, payload, f"Exported {args.frames} measured poses per case to {args.out}")
+    if args.command == "pose":
+        return _pose(args)
+    raise CliSyntaxError("a subcommand is required", location="command line", remediation="run with --help")
+
+
+def main(argv: list[str] | None = None) -> int:
+    args_list = list(sys.argv[1:] if argv is None else argv)
+    json_mode = "--json" in args_list
+    if (
+        args_list == ["--version"]
+        or args_list == ["--version", "--json"]
+        or args_list == ["--json", "--version"]
+    ):
+        payload = {"schema_version": 1, "tool": "sweepgauge", "version": TOOL_VERSION}
+        if json_mode:
+            print(json.dumps(payload, allow_nan=False))
+        else:
+            print(TOOL_VERSION)
+        return 0
+    if "--help" in args_list or "-h" in args_list:
+        if args_list and args_list[0] == "view":
+            _parser().parse_args(["view", "--help"])
+        _parser().print_help()
+        return 0
+
+    command = None
+    for token in args_list:
+        if token in ("doctor", "example", "validate", "check", "pose", "view"):
+            command = token
+            break
+    saved: int | None = None
+    tmp: Any = None
+    if json_mode:
+        sys.stdout.flush()
+        tmp = tempfile.TemporaryFile(mode="w+", encoding="utf-8")  # noqa: SIM115 - kept until stdout is restored
+        saved = os.dup(1)
+        os.dup2(tmp.fileno(), 1)
+    try:
+        try:
+            args = _parser().parse_args(args_list)
+            outcome = _dispatch(args)
+        except SweepGaugeError as exc:
+            outcome = CommandOutcome(2, _error_payload(exc, command), "")
+        except Exception as exc:  # never leak a traceback by default
+            wrapped = SweepGaugeError(
+                f"unexpected failure: {type(exc).__name__}: {str(exc)[:200]}",
+                code="INTERNAL_ERROR",
+                location=command or "cli",
+                remediation="inspect the report or run with a supported environment",
+            )
+            outcome = CommandOutcome(2, _error_payload(wrapped, command), "")
+    finally:
+        if saved is not None and tmp is not None:
+            sys.stdout.flush()
+            os.dup2(saved, 1)
+            os.close(saved)
+    if json_mode and tmp is not None:
+        try:
+            tmp.seek(0)
+            native_output = tmp.read().strip()
+        finally:
+            tmp.close()
+        document = (
+            outcome.payload if outcome.payload is not None else {"schema_version": 1, "status": "ERROR"}
+        )
+        if native_output:
+            document = {**document, "segregated_native_output": native_output[-2000:]}
+        print(json.dumps(sanitize(document), allow_nan=False))
+        return outcome.code
+    if outcome.text:
+        print(outcome.text, file=sys.stderr)
+    return outcome.code

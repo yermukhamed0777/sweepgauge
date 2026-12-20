@@ -1,0 +1,30 @@
+# Changelog
+
+## 0.1.0rc2 (unpublished)
+
+- Rename Kinesis Clearance to SweepGauge. Use the sweepgauge distribution, command and Python module. The public base exception is SweepGaugeError. Existing v1 motion configs remain usable.
+- Keep original STEP fixture headers for provenance. Use the new viewer and field kit for new runs.
+- Provide a standalone package description, pinned CI actions and release integrity checks.
+
+## 0.1.0rc1 (local only)
+
+- Screen STEP input precision and retain interval evidence for uncertain results.
+- Exercise FreeCAD exports and the latch revision fixtures across multiple STEP representations.
+- Compare two rocker designs in a standalone 3D viewer with pose and measurement exports.
+- Add the printed field kit, offline form and synthetic measurement workflow tests. Physical trials remain pending.
+- Adopt MIT, include third-party notices and ship the tests and schemas with the source distribution.
+- Run CLI tests through the active interpreter on Windows and Linux.
+
+## 0.1.0.dev0 (local prototype, 2026-12-19)
+
+- Strict YAML/JSON configuration parser with path confinement, duplicate/alias/tag rejection and typed numeric rules.
+- Immutable public records and documented error hierarchy.
+- Pure right-handed kinematics with absolute poses, exact rational sample keys and Rodrigues cross-checks.
+- OCCT adapter: unit verification, single-solid validation, AABB enclosure radius, distance/witness and common-volume evidence, pose export.
+- Uniform and deterministic adaptive planners with interval screening, witnesses, unresolved reasons and exact leaf partition.
+- Status precedence and strict `result.json`, `poses.csv`, `intervals.csv`, standalone `report.html`, and `pose.json` outputs.
+- CLI: `--version`, `doctor`, `example`, `validate`, `check`, `pose`; single-document JSON stdout with native output segregated.
+- Original synthetic rotor, control, slider and hinge fixtures with independent analytic tests.
+- Local CI workflow file, schemas, documentation and pilot proposals.
+
+No license assigned, no publication, no remote CI run, no physical validation.

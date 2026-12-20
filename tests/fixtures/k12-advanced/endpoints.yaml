@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "name": "latch_endpoints",
+  "units": "mm",
+  "moving": {
+    "id": "latch",
+    "file": "latch.step"
+  },
+  "fixed": {
+    "id": "post",
+    "file": "post.step"
+  },
+  "motion": {
+    "kind": "revolute",
+    "origin_mm": [
+      12,
+      -7,
+      0
+    ],
+    "axis": [
+      0,
+      0,
+      1
+    ],
+    "start_deg": -30,
+    "end_deg": 30
+  },
+  "sampling": {
+    "mode": "uniform",
+    "intervals": 1,
+    "max_evaluations": 3
+  },
+  "checks": {
+    "required_gap_mm": 0.5,
+    "numerical_allowance_mm": 1e-06,
+    "contact_band_mm": 1e-06,
+    "volume_tolerance_mm3": 1e-09
+  }
+}

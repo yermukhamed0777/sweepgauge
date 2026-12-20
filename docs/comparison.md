@@ -1,0 +1,22 @@
+# Comparison with existing tools
+
+Selective documentation review on 19 December 2026, plus one direct local Runout pose run carried forward from the prior study. This is not an exhaustive survey and not a benchmark of speed. No claim of novelty, superiority or market demand follows from it.
+
+| Tool (source inspected) | What it already does | Relationship to SweepGauge |
+|---|---|---|
+| [Runout 0.1.0](https://pypi.org/project/runout/), Apache-2.0, PyPI Quickstart/CLI/Limitations | STEP-to-mesh loading, batched rigid poses, linear swept removal, JSON manifests, CPU/GPU options. We ran its explicit pose API locally. | Closest comparison. Its signed result correctly reported a negative value for our supplied overlapping pose; a coarse grid missing an intermediate event is a sampling issue, not a Runout defect. We add interval accounting and B-rep evidence; we do not replace its loader. |
+| [CADCLAW](https://github.com/sunnyday-technologies/CADCLAW), MIT, README checks table | STEP inventory, B-rep interference, adjacency, tolerances, static engineering gates. | Complementary static gates. The motion planner is geometry-independent so an adapter could later be contributed upstream. No claim that a workbench would adopt it. |
+| [tscircuit/cad-collision-checking](https://github.com/tscircuit/cad-collision-checking), MIT, README scope | Continuous rigid translations of closed meshes, visual debugging. Its stated scope excludes rotation. | Linear extraction is not our innovation; the study of failure visualisation informed the offline report. |
+| [FreeCAD issue 28165](https://github.com/FreeCAD/FreeCAD/issues/28165) and linked prototype commit | Threshold, interference and motion requests with a proposed implementation. | Evidence of interest, not an unsolved-market guarantee. We did not verify a shipping workbench. |
+| [FCL](https://github.com/flexible-collision-library/fcl) and [Tesseract nanobind collision guide](https://tesseract-robotics.github.io/tesseract_nanobind/user-guide/collision/) | Distance, continuous collision queries, trajectory tools, backend-specific behavior. | Mature robotics alternatives. Endpoint interpolation is not assumed to reproduce an offset pivot arc. We do not claim to invent collision detection. |
+| [OCCT BRepExtrema_DistShapeShape](https://dev.opencascade.org/doc/refman/html/class_b_rep_extrema___dist_shape_shape.html) | Completion, distance, witnesses, inner solution. | Used through `cadquery-ocp-novtk==8.0.1.1.0` bindings verified locally (`IsDone`, `NbSolution`, `Value`, `InnerSolution`, `PointOnShape1/2`). Distance alone does not classify contact or containment. |
+
+## Carried-forward local observations (prior study, not independently replicated here)
+
+Runout 0.1.0 with `device="numpy"` on the identical STEP input gave, at 0.5°: 0.029940859823925133 mm with angular/linear deflection 0.5 rad / 0.005 mm, and 0.02690345176092745 mm with 0.3 rad / 0.001 mm. Analytic and B-rep solid gap at 0.5° is about 0.02689275 mm. A threshold of 0.028 mm chosen after seeing those results flips the decision: the coarse mesh says pass, the finer mesh says fail. This shows representation sensitivity on one small curved part; it is not a default accuracy statement and not a Runout bug. We did not replay Runout in this implementation session. We do not compare its signed penetration estimate with our common volume.
+
+Arithmetic phase study from the prior study (one feature size, 1000 phases, overlap present in every case): endpoints missed 770 overlap witnesses and 714 gap violations; uniform 4 intervals missed 80 overlaps and zero gap violations; uniform 5 intervals found all overlaps. Adaptive still left unresolved leaves alongside decisive failures. These are deterministic synthetic counts, not software verdicts, and do not show that adaptive is always faster. Uniform sampling is preferable when feature size is known; our own regression suite recomputes these counts from independent formulas.
+
+## Honest positioning
+
+SweepGauge is a small auditable workflow: STEP solid checks, user-defined single-axis motion, threshold-driven interval refinement, uncertainty reporting and a locally reproducible witness. Its output states what was actually checked before any indicator. Whether teams prefer this as a standalone package or as a report/planner contributed to an existing solver is an open question requiring independent user evidence.
