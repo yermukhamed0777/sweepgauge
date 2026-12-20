@@ -3,7 +3,7 @@
 ## Scope
 
 - Version 1 accepts exactly one solid in each of two STEP files, in a common world frame. Multi-solid assemblies, automatic joint inference, XDE assembly labels, topology picking and automatic transforms are out of scope. An XDE loader interface is a future boundary, not a feature.
-- One revolute or prismatic axis only. No constraint solver, multi-joint chains, dynamics, torque, deformation, cable routing, tolerance stack-up, friction, gears, certification or safety judgment.
+- One revolute or prismatic axis only. No constraint solver, multi-joint chains, dynamics, torque, deformation, cable routing, statistical or GD&T tolerance analysis, friction, gears, certification or safety judgment.
 - No mesh backend, GPU requirement, desktop CAD editor, network at runtime, accounts, telemetry, cloud hosting or AI inference. The core runs on CPU.
 
 ## Geometry and kernel

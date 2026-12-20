@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0rc4 (private candidate)
+
+- Screen additive manufacturing, placement and rotary indexing bounds with a second adaptive sweep.
+- Search a discrete set of fixed-part translations, check the exported STEP geometry and reproduce the selected screen after reimport.
+- Save an offline search summary, machine-readable trials and reusable nominal and expanded-gap designs.
+
 ## 0.1.0rc3 (private candidate)
 
 - Compare two revisions at matched critical poses and screen additional clearance reserve in the CLI and Python API.

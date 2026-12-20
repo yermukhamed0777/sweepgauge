@@ -68,6 +68,26 @@ def main():
             witness = next(s for s in data["samples"] if s["q"] == 0.375)
             assert abs(witness["common_volume_mm3"] - 0.0039148085116385) < 1e-9
             assert counts["unresolved_leaves"] == 0
+    limits = ["slider/clear.yaml", "--moving-mm", "0.4", "--fixed-mm", "0.4", "--placement-mm", "0.3"]
+    run(3, "BUDGET_SHORTFALL", "tolerance", *limits)
+    relocation = run(
+        0,
+        "SCREENED_CANDIDATE",
+        "optimize",
+        *limits,
+        "--direction",
+        "1",
+        "0",
+        "0",
+        "--steps",
+        "3",
+        "--step-mm",
+        "0.1",
+        "--out",
+        "relocation",
+    )
+    assert relocation["selected"]["shift_mm"] == [0.2, 0, 0]
+    run(0, "SCREENED_UNDER_ASSUMPTIONS", "check", "relocation/check.json", "--out", "rechecked")
     diff = run(0, "SCREENED_UNDER_ASSUMPTIONS", "compare", "hinge/check.yaml", "hinge/revised.yaml")
     assert diff["baseline"]["status"] == "FAIL" and diff["candidate"]["screened_margin_mm"] > 0
     run(1, "FAIL", "compare", "hinge/revised.yaml", "hinge/check.yaml")

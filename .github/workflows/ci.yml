@@ -99,3 +99,23 @@ jobs:
           TOOL="$RUNNER_TEMP/sweepgauge-verify/bin/sweepgauge"
           "$TOOL" example hinge --out hinge
           "$TOOL" compare hinge/check.yaml hinge/revised.yaml --reserve-mm 1 >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify tolerance-aware hinge relocation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$(mktemp -d)"
+          TOOL="$RUNNER_TEMP/sweepgauge-verify/bin/sweepgauge"
+          "$TOOL" example hinge --out hinge
+          "$TOOL" optimize hinge/check.yaml --moving-mm .15 --fixed-mm .1 --placement-mm .25 --index-deg .2 --direction 0 1 0 --step-mm 1 --steps 14 --out study --json > result.json
+          "$TOOL" check study/check.json --out reproduced
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          record = json.loads(Path("result.json").read_text())
+          assert record == json.loads(Path("study/search.json").read_text())
+          assert record["selected"]["shift_mm"] == [0, 13, 0]
+          assert record["trials"][12]["status"] == "BUDGET_SHORTFALL"
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              print("### Tolerance benchmark", file=f)
+              print("The 12 mm shift missed the expanded gap. The 13 mm shift screened after STEP reimport.", file=f)
+          PY

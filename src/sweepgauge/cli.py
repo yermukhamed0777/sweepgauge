@@ -59,6 +59,34 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("--out", required=True, help="new output directory for the report")
     c.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
 
+    for command, help_text in (
+        ("tolerance", "screen bounded manufacturing and placement deviations"),
+        ("optimize", "search fixed-part translations and export a screened design"),
+    ):
+        study = sub.add_parser(command, help=help_text)
+        study.add_argument("config")
+        for part in ("moving", "fixed", "placement"):
+            study.add_argument(
+                f"--{part}-mm", type=float, required=True, help=f"maximum {part} deviation in mm"
+            )
+        study.add_argument(
+            "--index-deg", type=float, default=0.0, help="rotary indexing error bound (default 0)"
+        )
+        study.add_argument("--json", action="store_true")
+        if command == "optimize":
+            study.add_argument(
+                "--direction",
+                nargs=3,
+                action="append",
+                type=float,
+                required=True,
+                metavar=("X", "Y", "Z"),
+                help="repeat for each allowed world-space direction",
+            )
+            study.add_argument("--step-mm", type=float, required=True)
+            study.add_argument("--steps", type=int, required=True)
+            study.add_argument("--out", required=True, help="new directory for the design and search record")
+
     pair = sub.add_parser("compare", help="gate a revision and measure both designs at critical poses")
     pair.add_argument("baseline")
     pair.add_argument("candidate")
@@ -304,6 +332,35 @@ def _dispatch(args: argparse.Namespace) -> CommandOutcome:
         return _validate(args)
     if args.command == "check":
         return _check(args)
+    if args.command in ("tolerance", "optimize"):
+        from .manufacturing import Tolerances, optimize, tolerance
+
+        config = load_config(args.config)
+        limits = Tolerances(args.moving_mm, args.fixed_mm, args.placement_mm, args.index_deg)
+        if args.command == "tolerance":
+            study = tolerance(config, limits)
+            message = (
+                f"{study['status']} | nominal {study['nominal']['status']} | "
+                f"total deviation {study['contributions_mm']['total']:.9g} mm | "
+                f"target {study['screening_target_mm']:.9g} mm | "
+                f"screened margin {_fmt_num(study['remaining_margin_mm'])} mm"
+            )
+        else:
+            study = optimize(
+                config,
+                limits,
+                directions=args.direction,
+                step_mm=args.step_mm,
+                steps=args.steps,
+                out=Path(args.out),
+            )
+            pick = study["selected"]
+            message = f"{study['status']} | {len(study['trials'])} trials | {args.out}"
+            if pick:
+                message += (
+                    f" | fixed shift {pick['shift_mm']} mm | margin {pick['remaining_margin_mm']:.9g} mm"
+                )
+        return CommandOutcome(study["exit_code"], study, message)
     if args.command == "compare":
         from .comparison import compare, markdown
 
@@ -342,6 +399,8 @@ def main(argv: list[str] | None = None) -> int:
         if args_list and args_list[0] in (
             "view",
             "compare",
+            "tolerance",
+            "optimize",
             "check",
             "pose",
             "example",
@@ -354,7 +413,17 @@ def main(argv: list[str] | None = None) -> int:
 
     command = None
     for token in args_list:
-        if token in ("doctor", "example", "validate", "check", "pose", "view", "compare"):
+        if token in (
+            "doctor",
+            "example",
+            "validate",
+            "check",
+            "pose",
+            "view",
+            "compare",
+            "tolerance",
+            "optimize",
+        ):
             command = token
             break
     saved: int | None = None

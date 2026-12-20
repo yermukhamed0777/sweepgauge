@@ -1,6 +1,6 @@
 # Release procedure
 
-The 0.1.0rc3 candidate is for local review. No deployment or publishing workflow is included.
+The 0.1.0rc4 candidate is for private review. No deployment or publishing workflow is included.
 
 ## Rebuild from the reviewed repository
 
@@ -8,8 +8,8 @@ Follow [the contributor guide](../CONTRIBUTING.md) first. Use an activated Pytho
 
 ```sh
 python scripts/release.py stage releases/review
-python -m zipfile -e releases/review/sweepgauge-0.1.0rc3.zip build/review
-cd build/review/sweepgauge-0.1.0rc3
+python -m zipfile -e releases/review/sweepgauge-0.1.0rc4.zip build/review
+cd build/review/sweepgauge-0.1.0rc4
 python -m build
 python scripts/release.py audit dist
 python -m twine check --strict dist/*

@@ -19,6 +19,10 @@ Open motion.html locally. The original design deliberately fails the check with 
 
 Run `sweepgauge compare rocker/check.yaml rocker/revised.yaml` for a Markdown table of matched poses, or add `--json` to retain exact coordinates and part hashes. The candidate must screen over the entire trajectory. An optional `--reserve-mm` value requests evidence of extra clearance beyond the configured gap.
 
+## Manufacturing allowances and fixed-part relocation
+
+Use `sweepgauge tolerance --help` to specify bounded material deviations, placement error and rotary indexing error. Use `sweepgauge optimize --help` to search a finite set of user-approved fixed-part shifts. The tool rechecks the selected exported geometry. Review search.html offline and check constraints outside the two-part model separately.
+
 ## Limitations
 
 Use trusted, single-solid millimetre STEP files in a common coordinate frame. One joint is supported. The viewer samples individual poses. No physical validation or safety certification is implied. Exports can disclose sensitive geometry.

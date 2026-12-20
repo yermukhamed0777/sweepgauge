@@ -650,16 +650,29 @@ class OcctBackend:
                     raise InputError(f"failed to write pose STEP: {path.name}", location=str(path))
 
 
+def export_fixed_shift(prepared: PreparedGeometry, shift: tuple[float, float, float], path: Path) -> None:
+    """Translate the fixed part in the common frame, with no joint motion."""
+    api = prepared.native["api"]
+    transform = api["gp_Trsf"]()
+    transform.SetTranslation(api["gp_Vec"](*shift))
+    shape = api["BRepBuilderAPI_Transform"](prepared.native["fixed"], transform, True).Shape()
+    _write_step(path, shape)
+
+
 def write_synthetic_step(path: Path, shape: Any) -> None:
     """Write a synthetic fixture with native stdout suppressed."""
+    _write_step(path, shape)
+
+
+def _write_step(path: Path, shape: Any) -> None:
     api = _occt()
     path.parent.mkdir(parents=True, exist_ok=True)
     with quiet_native_stdout():
         writer = api["STEPControl_Writer"]()
         if writer.Transfer(shape, api["STEPControl_AsIs"]) != api["IFSelect_RetDone"]:
-            raise InputError("fixture transfer failed", location=path.name)
+            raise InputError("STEP transfer failed", location=path.name)
         if writer.Write(str(path)) != api["IFSelect_RetDone"]:
-            raise InputError("fixture write failed", location=path.name)
+            raise InputError("STEP write failed", location=path.name)
 
 
 def self_test() -> dict[str, Any]:

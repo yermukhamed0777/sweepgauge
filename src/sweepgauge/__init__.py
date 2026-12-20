@@ -15,6 +15,7 @@ from .errors import (
     PoseRangeError,
     SweepGaugeError,
 )
+from .manufacturing import Tolerances, optimize, tolerance
 from .motion import pose_matrix, rotate_point, translate_point
 
 __all__ = [
@@ -28,12 +29,15 @@ __all__ = [
     "PoseRangeError",
     "Result",
     "SweepGaugeError",
+    "Tolerances",
     "__version__",
     "analyze",
     "compare",
     "load_config",
+    "optimize",
     "pose_matrix",
     "rotate_point",
+    "tolerance",
     "translate_point",
     "write_report",
 ]

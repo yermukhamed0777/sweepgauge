@@ -22,6 +22,7 @@ docs/images/rocker.png
 docs/input-and-output.md
 docs/k12-participant.md
 docs/limitations.md
+docs/manufacturing.md
 docs/mathematics.md
 docs/pilot.md
 docs/release-readiness.md
@@ -48,6 +49,7 @@ src/sweepgauge/geometry/__init__.py
 src/sweepgauge/geometry/occt.py
 src/sweepgauge/geometry/protocol.py
 src/sweepgauge/geometry/rocker.py
+src/sweepgauge/manufacturing.py
 src/sweepgauge/model.py
 src/sweepgauge/motion.py
 src/sweepgauge/py.typed
@@ -55,6 +57,7 @@ src/sweepgauge/reporting/__init__.py
 src/sweepgauge/reporting/csv_report.py
 src/sweepgauge/reporting/html_report.py
 src/sweepgauge/reporting/json_report.py
+src/sweepgauge/reporting/search.py
 src/sweepgauge/resources/viewer.css
 src/sweepgauge/resources/viewer.html
 src/sweepgauge/resources/viewer.js
@@ -81,6 +84,7 @@ tests/fixtures/k12/post.step
 tests/fixtures/k12/revised.yaml
 tests/fixtures/k12/revision.step
 tests/integration/test_comparison.py
+tests/integration/test_manufacturing.py
 tests/integration/test_occt.py
 tests/integration/test_precision.py
 tests/integration/test_viewer.py
@@ -96,4 +100,5 @@ tests/unit/test_release.py
 tests/unit/test_reporting.py
 tests/unit/test_sampling.py
 tests/unit/test_smoke_gate.py
+tests/unit/test_tolerance_budget.py
 uv.lock

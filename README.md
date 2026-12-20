@@ -4,6 +4,19 @@
 
 ![Offline rocker comparison showing the original and revised stop](docs/images/rocker.png)
 
+## Screen manufacturing variation and relocate a stop
+
+Try this after installing the package. The bounds below are synthetic inputs for the example.
+
+```sh
+python -m sweepgauge example slider --out slider
+python -m sweepgauge tolerance slider/clear.yaml --moving-mm 0.4 --fixed-mm 0.4 --placement-mm 0.3
+python -m sweepgauge optimize slider/clear.yaml --moving-mm 0.4 --fixed-mm 0.4 --placement-mm 0.3 --direction 1 0 0 --step-mm 0.1 --steps 4 --out proposal
+python -m sweepgauge check proposal/check.json --out independent-check
+```
+
+Expect exit 3 for the tolerance check. The nominal minimum gap is 1 mm. Including the three bounds raises the screening target to 1.15 mm. On this grid SweepGauge selects a 0.2 mm stop shift along +X. Inspect `proposal/search.html` for the budget, all trials and the link to interval evidence. Read [manufacturing assumptions and optimization limits](docs/manufacturing.md) before applying the method to your own geometry.
+
 ## Compare a design revision
 
 After installation, run these commands in the activated environment from a fresh directory.
@@ -22,7 +35,7 @@ Use a new Python 3.12 environment. The command and import are now both `sweepgau
 
 ## Try the release candidate
 
-This is the unpublished 0.1.0rc3 candidate under the [MIT license](LICENSE). Use the extracted source directory containing pyproject.toml. Installation needs package downloads or a populated cache. Use trusted files and a new output directory for each run.
+This is the unpublished 0.1.0rc4 candidate under the [MIT license](LICENSE). Use the extracted source directory containing pyproject.toml. Installation needs package downloads or a populated cache. Use trusted files and a new output directory for each run.
 
 ### Windows PowerShell
 
@@ -56,7 +69,7 @@ sweepgauge check examples-local/hinge/revised.yaml --out reports/hinge-revised
 
 Expect **exit 1** for the rotor. Open `reports/rotor/report.html` to see the collision. The revised hinge should exit 0. Check the doctor's self-test before trusting a run. A successful screen assumes rigid geometry, correct placements and a suitable numerical allowance. It cannot establish physical fit or safety.
 
-If you have the local wheel, replace the dot in the install command with the path to `sweepgauge-0.1.0rc3-py3-none-any.whl`. The native dependency still needs a compatible platform wheel. See [third-party components](THIRD_PARTY.md).
+If you have the local wheel, replace the dot in the install command with the path to `sweepgauge-0.1.0rc4-py3-none-any.whl`. The native dependency still needs a compatible platform wheel. See [third-party components](THIRD_PARTY.md).
 
 ## Interactive 3D review
 
