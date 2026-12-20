@@ -39,8 +39,16 @@ def main():
         return doc
 
     assert run(0, None, "doctor")["self_test"]["passed"]
-    for name in ("rotor", "control", "hinge", "slider"):
+    for name in ("rotor", "control", "hinge", "slider", "cell"):
         run(0, "OK", "example", name, "--out", name)
+    cell = run(1, "FAIL", "assembly", "cell/check.yaml", "--out", "cell-risk")
+    assert cell["pair_count"] == 10 and cell["counts"]["FAIL"] == 1
+    assert set(cell["representative"]["pair"]) == {"Gate", "Tool"}
+    assert cell["representative"]["t"] == 0.5
+    revised = run(0, "SCREENED_UNDER_ASSUMPTIONS", "assembly", "cell/revised.yaml", "--out", "cell-clear")
+    assert revised["counts"]["SCREENED_UNDER_ASSUMPTIONS"] == 10
+    assert len(list(Path("cell-clear/pose").glob("*.step"))) == 5
+    assert "Assembly review" in Path("cell-clear/report.html").read_text(encoding="utf8")
     cfg = yaml.safe_load(Path("control/check.yaml").read_text())
     cfg["sampling"] = {"mode": "uniform", "intervals": 4, "max_evaluations": 8}
     Path("control/uniform.yaml").write_text(yaml.safe_dump(cfg))

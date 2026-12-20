@@ -1,0 +1,30 @@
+// node scripts/test_assembly.cjs PLAYWRIGHT_PATH EXECUTABLE ENGINE CELL_REPORT_HTML
+const [pw,exe,engine,html]=process.argv.slice(2),assert=require('node:assert/strict'),url=require('node:url'),path=require('node:path')
+;(async()=>{
+const browser=await require(pw)[engine].launch({executablePath:exe,headless:true})
+try{
+const p=await browser.newPage({offline:true,reducedMotion:"reduce"}),errors=[]
+p.on("pageerror",e=>errors.push(e.message))
+p.on("request",r=>{if(/^https?:/.test(r.url()))errors.push(r.url())})
+await p.goto(url.pathToFileURL(path.resolve(html)).href)
+assert.deepEqual(errors,[])
+for(const width of [375,768,1440]){
+ await p.setViewportSize({width,height:900})
+ assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),width)
+ assert.equal(await p.locator("#pairs button").count(),10)
+ assert.match(await p.locator("#details").innerText(),/OVERLAP/)
+ assert.match(await p.locator("#details").innerText(),/8 mm³/)
+ assert.match(await p.locator("#joints").innerText(),/90°/)
+}
+await p.selectOption("#filter","FAIL");assert.equal(await p.locator("#pairs button").count(),1)
+await p.selectOption("#filter","SCREENED_UNDER_ASSUMPTIONS");assert.equal(await p.locator("#pairs button").count(),9)
+await p.locator("#pairs button").first().click()
+assert.match(await p.locator("#details").innerText(),/SEPARATED/)
+await p.click("#isolate");assert.equal(await p.getAttribute("#isolate","aria-pressed"),"true")
+const old=await p.locator("#time").inputValue()
+await p.click("#play");await p.waitForFunction(v=>document.querySelector("#time").value!==v,old,{timeout:3000})
+await p.click("#jump");assert.equal(await p.locator("#time").inputValue(),old)
+assert.deepEqual(errors,[])
+console.log(engine,"offline pair selection, layouts, playback, isolation and evidence jump passed")
+}finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1})

@@ -2,6 +2,7 @@
 
 from ._version import __version__
 from .analysis import Result, analyze, write_report
+from .assembly import analyze_assembly
 from .comparison import compare
 from .config import load_config
 from .errors import (
@@ -16,9 +17,11 @@ from .errors import (
     SweepGaugeError,
 )
 from .manufacturing import Tolerances, optimize, tolerance
+from .mechanism import Assembly, load_assembly
 from .motion import pose_matrix, rotate_point, translate_point
 
 __all__ = [
+    "Assembly",
     "BackendUnavailableError",
     "ConfigError",
     "Diagnostic",
@@ -32,7 +35,9 @@ __all__ = [
     "Tolerances",
     "__version__",
     "analyze",
+    "analyze_assembly",
     "compare",
+    "load_assembly",
     "load_config",
     "optimize",
     "pose_matrix",

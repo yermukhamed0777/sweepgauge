@@ -8,7 +8,7 @@ from pathlib import Path
 from .errors import InputError, SweepGaugeError
 from .geometry.occt import write_synthetic_step
 
-EXAMPLE_NAMES = ("rotor", "control", "slider", "hinge", "rocker")
+EXAMPLE_NAMES = ("rotor", "control", "slider", "hinge", "rocker", "cell")
 
 _CHECKS = """checks:
   required_gap_mm: 0.05
@@ -154,6 +154,38 @@ def generate_example(name: str, out_dir: str | Path) -> list[Path]:
             "obstacle.step" if name == "rotor" else "clear.step",
         )
         yaml("check.yaml", _rotor_yaml(name, "obstacle.step" if name == "rotor" else "clear.step"))
+    elif name == "cell":
+        box((-3, -3, -4), (6, 6, 2), "base.step")
+        box((0, -1, 0), (20, 2, 2), "arm.step")
+        box((16, -2, 3), (4, 4, 2), "slide.step")
+        box((16, -1, 6), (4, 2, 2), "tool.step")
+        box((0, 20, 6), (4, 8, 2), "gate.step")
+        box((0, 20, 10), (4, 8, 2), "raised.step")
+        cell = (
+            """schema_version: 2
+name: TransferCell
+units: mm
+parts:
+  - {id: Base, file: base.step, joint: {kind: fixed}}
+  - id: Arm
+    parent: Base
+    file: arm.step
+    joint: {kind: revolute, origin_mm: [0,0,0], axis: [0,0,1], values_deg: [0,180]}
+  - id: Slide
+    parent: Arm
+    file: slide.step
+    joint: {kind: prismatic, axis: [1,0,0], values_mm: [0,8]}
+  - {id: Tool, parent: Slide, file: tool.step, joint: {kind: fixed}}
+  - id: Gate
+    parent: Base
+    file: gate.step
+    joint: {kind: prismatic, axis: [1,0,0], values_mm: [6,-6]}
+sampling: {max_depth: 10, max_poses_per_pair: 257}
+"""
+            + _HINGE_CHECKS
+        )
+        yaml("check.yaml", cell)
+        yaml("revised.yaml", cell.replace("gate.step", "raised.step"))
     elif name == "rocker":
         from .geometry.rocker import make_rocker
 

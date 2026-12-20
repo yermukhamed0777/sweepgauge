@@ -40,7 +40,7 @@ Open Record-K14.html in a browser. It is offline, does not transmit data and doe
 
 ## Optional local analysis after recording
 
-The project has a separate bench.py script alongside this guide. It needs the SweepGauge 0.1.0rc4 package and CPython 3.12. No PDF generation dependency is needed for measurements. From the SweepGauge project root in PowerShell, substitute the actual location of the exported file if necessary.
+The project has a separate bench.py script alongside this guide. It needs the SweepGauge 0.1.0rc5 package and CPython 3.12. No PDF generation dependency is needed for measurements. From the SweepGauge project root in PowerShell, substitute the actual location of the exported file if necessary.
 
 ```powershell
 & .\.venv\Scripts\python.exe benchmarks/k14/bench.py assess --readings "$HOME\Downloads\K14-readings.json" --out reports/K14-session-01

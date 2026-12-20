@@ -36,7 +36,8 @@ class CommandOutcome:
 
 def _parser() -> argparse.ArgumentParser:
     p = JsonParser(
-        prog="sweepgauge", description="Single-axis STEP clearance verification with interval evidence"
+        prog="sweepgauge",
+        description="STEP clearance checks for single-axis pairs and multi-joint mechanisms",
     )
     p.add_argument("--json", action="store_true", help="emit one strict JSON document on stdout")
     p.add_argument("--version", action="store_true", help="print the local version")
@@ -46,7 +47,7 @@ def _parser() -> argparse.ArgumentParser:
     d.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
 
     ex = sub.add_parser("example", help="create original synthetic STEP fixtures and configs")
-    ex.add_argument("name", choices=["rotor", "control", "slider", "hinge", "rocker"])
+    ex.add_argument("name", choices=["rotor", "control", "slider", "hinge", "rocker", "cell"])
     ex.add_argument("--out", required=True, help="new output directory")
     ex.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
 
@@ -86,6 +87,11 @@ def _parser() -> argparse.ArgumentParser:
             study.add_argument("--step-mm", type=float, required=True)
             study.add_argument("--steps", type=int, required=True)
             study.add_argument("--out", required=True, help="new directory for the design and search record")
+
+    assembly = sub.add_parser("assembly", help="check all pairs on a synchronized mechanism path")
+    assembly.add_argument("config")
+    assembly.add_argument("--out", required=True, help="new assembly report directory")
+    assembly.add_argument("--json", action="store_true")
 
     pair = sub.add_parser("compare", help="gate a revision and measure both designs at critical poses")
     pair.add_argument("baseline")
@@ -361,6 +367,17 @@ def _dispatch(args: argparse.Namespace) -> CommandOutcome:
                     f" | fixed shift {pick['shift_mm']} mm | margin {pick['remaining_margin_mm']:.9g} mm"
                 )
         return CommandOutcome(study["exit_code"], study, message)
+    if args.command == "assembly":
+        from .assembly import analyze_assembly
+        from .mechanism import load_assembly
+
+        assembly_doc = analyze_assembly(load_assembly(args.config), out=Path(args.out))
+        text = (
+            f"{assembly_doc['status']} | {assembly_doc['pair_count']} pairs | "
+            f"{assembly_doc['counts']['FAIL']} failing | {assembly_doc['counts']['UNRESOLVED']} unresolved"
+            f" | {args.out}/report.html"
+        )
+        return CommandOutcome(assembly_doc["exit_code"], assembly_doc, text)
     if args.command == "compare":
         from .comparison import compare, markdown
 
@@ -401,6 +418,7 @@ def main(argv: list[str] | None = None) -> int:
             "compare",
             "tolerance",
             "optimize",
+            "assembly",
             "check",
             "pose",
             "example",
@@ -423,6 +441,7 @@ def main(argv: list[str] | None = None) -> int:
             "compare",
             "tolerance",
             "optimize",
+            "assembly",
         ):
             command = token
             break

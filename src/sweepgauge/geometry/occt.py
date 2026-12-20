@@ -6,14 +6,14 @@ import contextlib
 import math
 import os
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
 from ..errors import BackendUnavailableError, InputError
 from ..model import Config, PartRef, RawMeasurement, WitnessPoint
-from ..motion import enclosing_radius, pose_matrix, scale
+from ..motion import Matrix4, enclosing_radius, pose_matrix, scale
 from .protocol import ImportMetadata, PreparedGeometry
 
 OCP_DISTRIBUTION = "cadquery-ocp-novtk"
@@ -510,6 +510,27 @@ class OcctBackend:
         api = prepared.native["api"]
         config: Config = prepared.native["config"]
         transform = pose_matrix(config.motion, q)
+        return self.query(
+            api,
+            lambda: self._place(prepared, q),
+            prepared.native["fixed"],
+            q,
+            pose_id,
+            transform,
+            min(prepared.moving.volume_mm3, prepared.fixed.volume_mm3),
+        )
+
+    @staticmethod
+    def query(
+        api: Any,
+        place: Callable[[], Any],
+        fixed: Any,
+        q: float,
+        pose_id: str,
+        transform: Matrix4,
+        max_volume: float,
+    ) -> RawMeasurement:
+        """Shared solid measurements for a single axis or a placed assembly pair."""
         flags: list[str] = []
         distance: float | None = None
         inner: bool | None = None
@@ -521,8 +542,8 @@ class OcctBackend:
         error: str | None = None
         reason: str | None = None
         try:
-            moved = self._place(prepared, q)
-            extrema = api["BRepExtrema_DistShapeShape"](moved, prepared.native["fixed"])
+            moved = place()
+            extrema = api["BRepExtrema_DistShapeShape"](moved, fixed)
             if not extrema.IsDone() or extrema.NbSolution() < 1:
                 ok, error, reason = (
                     False,
@@ -549,7 +570,7 @@ class OcctBackend:
             ok, error, reason = False, f"DISTANCE_EXCEPTION:{type(exc).__name__}", str(exc)[:200]
         try:
             if "moved" in locals():
-                common = api["BRepAlgoAPI_Common"](moved, prepared.native["fixed"])
+                common = api["BRepAlgoAPI_Common"](moved, fixed)
                 if not common.IsDone():
                     ok, error, reason = (
                         False,
@@ -608,7 +629,7 @@ class OcctBackend:
                         elif not math.isfinite(v) or v < 0.0:
                             flags.append("NONFINITE_VOLUME")
                             volume_unresolved = True
-                        elif v > min(prepared.moving.volume_mm3, prepared.fixed.volume_mm3) + 1e-6:
+                        elif v > max_volume + 1e-6:
                             flags.append("IMPLAUSIBLE_VOLUME")
                             volume_unresolved = True
                         else:

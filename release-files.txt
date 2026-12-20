@@ -17,6 +17,7 @@ benchmarks/k14/Record-K14.html
 benchmarks/k14/bench.py
 benchmarks/k14/form.py
 benchmarks/k14/print_kit.py
+docs/assemblies.md
 docs/comparison.md
 docs/images/rocker.png
 docs/input-and-output.md
@@ -30,9 +31,11 @@ docs/revisions.md
 docs/validation.md
 pyproject.toml
 release-files.txt
+schemas/assembly-v2.json
 schemas/config-v1.json
 schemas/result-v1.json
 scripts/release.py
+scripts/test_assembly.cjs
 scripts/test_k14_form.cjs
 scripts/test_viewer.cjs
 scripts/wheel_smoke.py
@@ -40,6 +43,7 @@ src/sweepgauge/__init__.py
 src/sweepgauge/__main__.py
 src/sweepgauge/_version.py
 src/sweepgauge/analysis.py
+src/sweepgauge/assembly.py
 src/sweepgauge/cli.py
 src/sweepgauge/comparison.py
 src/sweepgauge/config.py
@@ -50,14 +54,18 @@ src/sweepgauge/geometry/occt.py
 src/sweepgauge/geometry/protocol.py
 src/sweepgauge/geometry/rocker.py
 src/sweepgauge/manufacturing.py
+src/sweepgauge/mechanism.py
 src/sweepgauge/model.py
 src/sweepgauge/motion.py
 src/sweepgauge/py.typed
 src/sweepgauge/reporting/__init__.py
+src/sweepgauge/reporting/assembly.py
 src/sweepgauge/reporting/csv_report.py
 src/sweepgauge/reporting/html_report.py
 src/sweepgauge/reporting/json_report.py
 src/sweepgauge/reporting/search.py
+src/sweepgauge/resources/assembly.html
+src/sweepgauge/resources/assembly.js
 src/sweepgauge/resources/viewer.css
 src/sweepgauge/resources/viewer.html
 src/sweepgauge/resources/viewer.js
@@ -83,6 +91,7 @@ tests/fixtures/k12/latch.step
 tests/fixtures/k12/post.step
 tests/fixtures/k12/revised.yaml
 tests/fixtures/k12/revision.step
+tests/integration/test_assembly.py
 tests/integration/test_comparison.py
 tests/integration/test_manufacturing.py
 tests/integration/test_occt.py
@@ -95,6 +104,7 @@ tests/regression/test_volume_integration.py
 tests/unit/test_classification.py
 tests/unit/test_config.py
 tests/unit/test_k11_evidence.py
+tests/unit/test_mechanism.py
 tests/unit/test_motion.py
 tests/unit/test_release.py
 tests/unit/test_reporting.py

@@ -16,9 +16,9 @@ def check(cfg: Path, out: Path) -> tuple[int, dict]:
 
 def test_version_help_and_doctor() -> None:
     p = run_cli("--version")
-    assert p.returncode == 0 and p.stdout.strip() == "0.1.0rc4"
+    assert p.returncode == 0 and p.stdout.strip() == "0.1.0rc5"
     p = run_cli("--version", "--json")
-    assert json.loads(p.stdout)["version"] == "0.1.0rc4"
+    assert json.loads(p.stdout)["version"] == "0.1.0rc5"
     for command in ("doctor", "example", "validate", "check", "pose"):
         h = run_cli(command, "--help")
         assert h.returncode == 0, command

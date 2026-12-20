@@ -326,31 +326,7 @@ def validate_document(obj: dict[str, Any], source_dir: Path, config_file: Path) 
     else:
         raise ConfigError("sampling.mode must be 'adaptive' or 'uniform'", location="sampling.mode")
 
-    raw_checks = obj.get("checks")
-    if not isinstance(raw_checks, dict):
-        raise ConfigError("checks must be a mapping", location="checks")
-    _check_keys(raw_checks, CHECK_KEYS, "checks")
-    g = float(_number(raw_checks.get("required_gap_mm"), "checks.required_gap_mm", positive=True))
-    e = float(
-        _number(raw_checks.get("numerical_allowance_mm"), "checks.numerical_allowance_mm", positive=True)
-    )
-    band = float(_number(raw_checks.get("contact_band_mm"), "checks.contact_band_mm", positive=True))
-    vtol = float(
-        _number(raw_checks.get("volume_tolerance_mm3"), "checks.volume_tolerance_mm3", positive=True)
-    )
-    if g <= 0:
-        raise ConfigError(
-            "v1 requires a strictly positive required_gap_mm; "
-            "zero-clearance 'touch allowed' semantics are out of scope",
-            location="checks.required_gap_mm",
-        )
-    if not (band <= e < g):
-        raise ConfigError(
-            "require contact_band_mm <= numerical_allowance_mm < required_gap_mm",
-            location="checks",
-        )
-    checks = ChecksConfig(g, e, band, vtol)
-
+    checks = parse_checks(obj.get("checks"))
     return Config(
         source_dir=source_dir,
         config_file=config_file,
@@ -378,3 +354,29 @@ def load_config(path: str | os.PathLike[str]) -> Config:
         raise ConfigError("configuration must be UTF-8", location=str(p)) from exc
     document = parse_document(text)
     return validate_document(document, p.resolve().parent, p.resolve())
+
+
+def parse_checks(raw_checks: Any) -> ChecksConfig:
+    if not isinstance(raw_checks, dict):
+        raise ConfigError("checks must be a mapping", location="checks")
+    _check_keys(raw_checks, CHECK_KEYS, "checks")
+    g = float(_number(raw_checks.get("required_gap_mm"), "checks.required_gap_mm", positive=True))
+    e = float(
+        _number(raw_checks.get("numerical_allowance_mm"), "checks.numerical_allowance_mm", positive=True)
+    )
+    band = float(_number(raw_checks.get("contact_band_mm"), "checks.contact_band_mm", positive=True))
+    vtol = float(
+        _number(raw_checks.get("volume_tolerance_mm3"), "checks.volume_tolerance_mm3", positive=True)
+    )
+    if g <= 0:
+        raise ConfigError(
+            "v1 requires a strictly positive required_gap_mm; "
+            "zero-clearance 'touch allowed' semantics are out of scope",
+            location="checks.required_gap_mm",
+        )
+    if not (band <= e < g):
+        raise ConfigError(
+            "require contact_band_mm <= numerical_allowance_mm < required_gap_mm",
+            location="checks",
+        )
+    return ChecksConfig(g, e, band, vtol)

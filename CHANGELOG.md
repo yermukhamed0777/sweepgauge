@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0rc5 (private candidate)
+
+- Add v2 assembly manifests, parent-relative revolute and prismatic motion, rigid attachments and synchronized waypoints.
+- Screen every pair with adaptive relative-motion bounds and independent budgets. Export measured evidence, a pair table and a world-frame STEP pose.
+- Add an interactive offline assembly viewer and a five-part transfer cell with a verified correction.
+
 ## 0.1.0rc4 (private candidate)
 
 - Screen additive manufacturing, placement and rotary indexing bounds with a second adaptive sweep.

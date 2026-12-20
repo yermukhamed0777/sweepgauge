@@ -1,6 +1,6 @@
 # SweepGauge
 
-Screen the clearance between two rigid STEP solids as one rotates or slides. Inspect an overlap, compare a revision in an offline 3D viewer, or export both parts at the sampled pose for CAD review.
+Check every pair of rigid STEP solids along a synchronized mechanism path or run a single-axis study. Inspect an overlap, compare a revision in an offline 3D viewer, or export both parts at the sampled pose for CAD review.
 
 ## First run
 
@@ -15,6 +15,10 @@ sweepgauge check rocker/check.yaml --out report --json
 
 Open motion.html locally. The original design deliberately fails the check with exit 1. Review report/report.html for interval evidence. Exit 0 on a check means the adaptive screen cleared under its assumptions. Exit 2 indicates an error. Exit 3 indicates unresolved intervals or sampling only. A successful viewer export only confirms file creation.
 
+## Assembly checks
+
+Try `sweepgauge example cell --out cell` and `sweepgauge assembly cell/check.yaml --out cell-risk`. The original five-part assembly deliberately exits 1. Open cell-risk/report.html to inspect the gate and tool. Check cell/revised.yaml with a fresh output directory to try the correction.
+
 ## Compare revisions
 
 Run `sweepgauge compare rocker/check.yaml rocker/revised.yaml` for a Markdown table of matched poses, or add `--json` to retain exact coordinates and part hashes. The candidate must screen over the entire trajectory. An optional `--reserve-mm` value requests evidence of extra clearance beyond the configured gap.
@@ -25,6 +29,6 @@ Use `sweepgauge tolerance --help` to specify bounded material deviations, placem
 
 ## Limitations
 
-Use trusted, single-solid millimetre STEP files in a common coordinate frame. One joint is supported. The viewer samples individual poses. No physical validation or safety certification is implied. Exports can disclose sensitive geometry.
+Use trusted, single-solid millimetre STEP files in a common coordinate frame. Assembly paths support fixed, rotary and sliding joints in an acyclic parent graph. The viewer samples individual poses. No physical validation or safety certification is implied. Exports can disclose sensitive geometry.
 
 MIT licensed. The separately installed native kernel and other dependencies have their own terms.

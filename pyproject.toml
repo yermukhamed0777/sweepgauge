@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sweepgauge"
-version = "0.1.0rc4"
-description = "Auditable single-axis STEP clearance screening with interval evidence"
+version = "0.1.0rc5"
+description = "Auditable STEP clearance screening for joint paths and multi-part mechanisms"
 readme = "PACKAGE.md"
 requires-python = ">=3.12,<3.13"
 license = "MIT"
