@@ -68,6 +68,10 @@ def main():
             witness = next(s for s in data["samples"] if s["q"] == 0.375)
             assert abs(witness["common_volume_mm3"] - 0.0039148085116385) < 1e-9
             assert counts["unresolved_leaves"] == 0
+    diff = run(0, "SCREENED_UNDER_ASSUMPTIONS", "compare", "hinge/check.yaml", "hinge/revised.yaml")
+    assert diff["baseline"]["status"] == "FAIL" and diff["candidate"]["screened_margin_mm"] > 0
+    run(1, "FAIL", "compare", "hinge/revised.yaml", "hinge/check.yaml")
+    run(3, "RESERVE_UNPROVEN", "compare", "hinge/check.yaml", "hinge/revised.yaml", "--reserve-mm", "10")
     report = run(
         0,
         "OK",

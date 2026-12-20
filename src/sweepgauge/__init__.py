@@ -2,6 +2,7 @@
 
 from ._version import __version__
 from .analysis import Result, analyze, write_report
+from .comparison import compare
 from .config import load_config
 from .errors import (
     BackendUnavailableError,
@@ -29,6 +30,7 @@ __all__ = [
     "SweepGaugeError",
     "__version__",
     "analyze",
+    "compare",
     "load_config",
     "pose_matrix",
     "rotate_point",

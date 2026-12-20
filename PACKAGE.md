@@ -15,6 +15,10 @@ sweepgauge check rocker/check.yaml --out report --json
 
 Open motion.html locally. The original design deliberately fails the check with exit 1. Review report/report.html for interval evidence. Exit 0 on a check means the adaptive screen cleared under its assumptions. Exit 2 indicates an error. Exit 3 indicates unresolved intervals or sampling only. A successful viewer export only confirms file creation.
 
+## Compare revisions
+
+Run `sweepgauge compare rocker/check.yaml rocker/revised.yaml` for a Markdown table of matched poses, or add `--json` to retain exact coordinates and part hashes. The candidate must screen over the entire trajectory. An optional `--reserve-mm` value requests evidence of extra clearance beyond the configured gap.
+
 ## Limitations
 
 Use trusted, single-solid millimetre STEP files in a common coordinate frame. One joint is supported. The viewer samples individual poses. No physical validation or safety certification is implied. Exports can disclose sensitive geometry.

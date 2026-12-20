@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sweepgauge"
-version = "0.1.0rc2"
+version = "0.1.0rc3"
 description = "Auditable single-axis STEP clearance screening with interval evidence"
 readme = "PACKAGE.md"
 requires-python = ">=3.12,<3.13"
@@ -22,6 +22,12 @@ dependencies = [
   "cadquery-ocp-novtk==8.0.1.1.0",
   "PyYAML>=6.0,<7",
 ]
+
+[project.urls]
+Repository = "https://github.com/yermukhamed0777/sweepgauge"
+Issues = "https://github.com/yermukhamed0777/sweepgauge/issues"
+Documentation = "https://github.com/yermukhamed0777/sweepgauge#readme"
+Changelog = "https://github.com/yermukhamed0777/sweepgauge/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 dev = [

@@ -91,3 +91,11 @@ jobs:
           sha256sum --check "$RUNNER_TEMP/sweepgauge.sha256"
           cd "$(mktemp -d)"
           "$PY" -I "$GITHUB_WORKSPACE/scripts/wheel_smoke.py"
+      - name: Compare the original and revised hinge with the installed wheel
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$(mktemp -d)"
+          TOOL="$RUNNER_TEMP/sweepgauge-verify/bin/sweepgauge"
+          "$TOOL" example hinge --out hinge
+          "$TOOL" compare hinge/check.yaml hinge/revised.yaml --reserve-mm 1 >> "$GITHUB_STEP_SUMMARY"

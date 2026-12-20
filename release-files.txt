@@ -25,6 +25,7 @@ docs/limitations.md
 docs/mathematics.md
 docs/pilot.md
 docs/release-readiness.md
+docs/revisions.md
 docs/validation.md
 pyproject.toml
 release-files.txt
@@ -39,6 +40,7 @@ src/sweepgauge/__main__.py
 src/sweepgauge/_version.py
 src/sweepgauge/analysis.py
 src/sweepgauge/cli.py
+src/sweepgauge/comparison.py
 src/sweepgauge/config.py
 src/sweepgauge/errors.py
 src/sweepgauge/examples.py
@@ -78,6 +80,7 @@ tests/fixtures/k12/latch.step
 tests/fixtures/k12/post.step
 tests/fixtures/k12/revised.yaml
 tests/fixtures/k12/revision.step
+tests/integration/test_comparison.py
 tests/integration/test_occt.py
 tests/integration/test_precision.py
 tests/integration/test_viewer.py

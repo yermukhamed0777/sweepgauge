@@ -4,15 +4,29 @@
 
 ![Offline rocker comparison showing the original and revised stop](docs/images/rocker.png)
 
+## Compare a design revision
+
+After installation, run these commands in the activated environment from a fresh directory.
+
+```sh
+python -m sweepgauge example hinge --out hinge
+python -m sweepgauge compare hinge/check.yaml hinge/revised.yaml --reserve-mm 1
+python -m sweepgauge compare hinge/check.yaml hinge/revised.yaml --reserve-mm 2 --json
+```
+
+At 90 degrees the original hinge overlaps the stop by 8 cubic millimetres. The revision has a 9 mm gap there. The conservative extra margin across travel is approximately 1.82 mm above the required 0.5 mm. The first comparison exits 0. The second deliberately exits 3. A tighter sampling plan may support more margin. See [revision checks](docs/revisions.md) for semantics, Python usage and CI integration.
+
 ## Moving from Kinesis Clearance
 
 Use a new Python 3.12 environment. The command and import are now both `sweepgauge`. Replace `KinesisError` with `SweepGaugeError`. Keep existing v1 YAML files beside their STEP inputs. Regenerate reports in fresh directories to retain the earlier results. The old package name is not an alias.
 
 ## Try the release candidate
 
-This is the unpublished 0.1.0rc2 candidate under the [MIT license](LICENSE). Use the extracted source directory containing pyproject.toml. Installation needs package downloads or a populated cache. Use trusted files and a new output directory for each run.
+This is the unpublished 0.1.0rc3 candidate under the [MIT license](LICENSE). Use the extracted source directory containing pyproject.toml. Installation needs package downloads or a populated cache. Use trusted files and a new output directory for each run.
 
 ### Windows PowerShell
+
+If the console launcher is unavailable, use `.\.venv\Scripts\python.exe -m sweepgauge` in place of `& $exe`.
 
 ```powershell
 py -3.12 -m venv .venv
@@ -42,7 +56,7 @@ sweepgauge check examples-local/hinge/revised.yaml --out reports/hinge-revised
 
 Expect **exit 1** for the rotor. Open `reports/rotor/report.html` to see the collision. The revised hinge should exit 0. Check the doctor's self-test before trusting a run. A successful screen assumes rigid geometry, correct placements and a suitable numerical allowance. It cannot establish physical fit or safety.
 
-If you have the local wheel, replace the dot in the install command with the path to `sweepgauge-0.1.0rc2-py3-none-any.whl`. The native dependency still needs a compatible platform wheel. See [third-party components](THIRD_PARTY.md).
+If you have the local wheel, replace the dot in the install command with the path to `sweepgauge-0.1.0rc3-py3-none-any.whl`. The native dependency still needs a compatible platform wheel. See [third-party components](THIRD_PARTY.md).
 
 ## Interactive 3D review
 

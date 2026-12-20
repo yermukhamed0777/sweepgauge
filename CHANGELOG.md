@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0rc3 (private candidate)
+
+- Compare two revisions at matched critical poses and screen additional clearance reserve in the CLI and Python API.
+- Generate GitHub Actions summaries from the installed wheel and verify both regression and unresolved cases.
+- Return exit 2 when doctor cannot complete a passing self-test. Show command-specific help and human-readable errors.
+
 ## 0.1.0rc2 (unpublished)
 
 - Rename Kinesis Clearance to SweepGauge. Use the sweepgauge distribution, command and Python module. The public base exception is SweepGaugeError. Existing v1 motion configs remain usable.

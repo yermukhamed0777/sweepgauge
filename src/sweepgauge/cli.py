@@ -59,6 +59,16 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("--out", required=True, help="new output directory for the report")
     c.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
 
+    pair = sub.add_parser("compare", help="gate a revision and measure both designs at critical poses")
+    pair.add_argument("baseline")
+    pair.add_argument("candidate")
+    pair.add_argument(
+        "--reserve-mm", type=float, default=0.0, help="extra margin to demonstrate above required gap"
+    )
+    pair.add_argument(
+        "--json", action="store_true", help="emit machine-readable evidence instead of Markdown"
+    )
+
     view = sub.add_parser("view", help="export measured 3D playback as a self-contained HTML file")
     view.add_argument("config", help="primary YAML or JSON config")
     view.add_argument("--compare", help="optional second config with the same motion and checks")
@@ -123,7 +133,7 @@ def _doctor(args: argparse.Namespace) -> CommandOutcome:
         f"{backend_version()} ({'available' if avail else 'unavailable'}) | "
         f"self-test {'pass' if test.get('passed') else 'fail/skip'}"
     )
-    return CommandOutcome(0, payload, text)
+    return CommandOutcome(0 if avail and test.get("passed") is True else 2, payload, text)
 
 
 def _example(args: argparse.Namespace) -> CommandOutcome:
@@ -294,6 +304,11 @@ def _dispatch(args: argparse.Namespace) -> CommandOutcome:
         return _validate(args)
     if args.command == "check":
         return _check(args)
+    if args.command == "compare":
+        from .comparison import compare, markdown
+
+        doc = compare(load_config(args.baseline), load_config(args.candidate), reserve_mm=args.reserve_mm)
+        return CommandOutcome(doc["exit_code"], doc, markdown(doc))
     if args.command == "view":
         from .viewer import write_viewer
 
@@ -324,14 +339,22 @@ def main(argv: list[str] | None = None) -> int:
             print(TOOL_VERSION)
         return 0
     if "--help" in args_list or "-h" in args_list:
-        if args_list and args_list[0] == "view":
-            _parser().parse_args(["view", "--help"])
+        if args_list and args_list[0] in (
+            "view",
+            "compare",
+            "check",
+            "pose",
+            "example",
+            "validate",
+            "doctor",
+        ):
+            _parser().parse_args([args_list[0], "--help"])
         _parser().print_help()
         return 0
 
     command = None
     for token in args_list:
-        if token in ("doctor", "example", "validate", "check", "pose", "view"):
+        if token in ("doctor", "example", "validate", "check", "pose", "view", "compare"):
             command = token
             break
     saved: int | None = None
@@ -374,5 +397,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(sanitize(document), allow_nan=False))
         return outcome.code
     if outcome.text:
-        print(outcome.text, file=sys.stderr)
+        print(outcome.text, file=sys.stdout if command == "compare" else sys.stderr)
+    elif outcome.code == 2 and outcome.payload and "error" in outcome.payload:
+        print(outcome.payload["error"]["message"], file=sys.stderr)
     return outcome.code
