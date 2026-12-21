@@ -41,6 +41,24 @@ def main():
     assert run(0, None, "doctor")["self_test"]["passed"]
     for name in ("rotor", "control", "hinge", "slider", "cell"):
         run(0, "OK", "example", name, "--out", name)
+    clevis = fixtures.parents[2] / "benchmarks" / "realworld"
+    old = str(clevis / "cylinder_clvis" / "check.yaml")
+    new = str(clevis / "cylinder_clvis_fixed" / "check.yaml")
+    review = run(
+        0,
+        "SCREENED_UNDER_ASSUMPTIONS",
+        "assembly-compare",
+        old,
+        new,
+        "--reserve-mm",
+        "0.002",
+        "--out",
+        "forward",
+    )
+    assert review["summary"]["pairs_compared"] == 3
+    run(1, "FAIL", "assembly-compare", new, old, "--out", "reverse")
+    run(3, "RESERVE_UNPROVEN", "assembly-compare", old, new, "--reserve-mm", "0.01", "--out", "strict")
+    run(2, "NOT_COMPARABLE", "assembly-compare", old, "cell/check.yaml", "--out", "other")
     cell = run(1, "FAIL", "assembly", "cell/check.yaml", "--out", "cell-risk")
     assert cell["pair_count"] == 10 and cell["counts"]["FAIL"] == 1
     assert set(cell["representative"]["pair"]) == {"Gate", "Tool"}

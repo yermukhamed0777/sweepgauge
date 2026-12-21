@@ -20,6 +20,7 @@ from .manufacturing import Tolerances, optimize, tolerance
 from .mechanism import Assembly, load_assembly
 from .motion import pose_matrix, rotate_point, translate_point
 from .resolution import refine, resolve
+from .revision import compare_assemblies
 from .simulation import simulate
 
 __all__ = [
@@ -39,6 +40,7 @@ __all__ = [
     "analyze",
     "analyze_assembly",
     "compare",
+    "compare_assemblies",
     "load_assembly",
     "load_config",
     "optimize",

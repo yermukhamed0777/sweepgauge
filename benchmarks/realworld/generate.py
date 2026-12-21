@@ -17,24 +17,23 @@ cylindrical section, not as a false clash with the plate's front face.
 
 Every STEP is one closed millimetre solid with its zero-pose placement baked
 into a common world frame.  The rod/clevis assembly (pin included) is a
-prismatic slide along +X by 0..145 mm; the bracket is fixed.  The rod passes
-through the body bore with 10 mm radial clearance, the pin is a 0.05 mm press
-fit in the clevis bore, and the pin's cylindrical side leads through the bracket's relief
+prismatic slide along +X by 0..145 mm; the bracket is fixed.  The rod starts 5 mm beyond the body.
+The fused pin has 0.05 mm radial interference with the cheeks and leads through the relief
 slot into the r=4.2 hole with 0.15 mm radial clearance at the end of the
 stroke.  Only the pin/bracket clearance is marginal.
 """
 
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
 
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
-from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
 
-HERE = Path(__file__).resolve().parent
 TRAVEL_MM = 145.0
 PIN_R = 4.05  # 8.1 mm pin, a 0.05 mm press fit in the clevis
 HOLE_R = 4.2
@@ -45,7 +44,7 @@ OFFSET_Y = 0.30  # the shipped error: 0.15 mm radial interference
 def _cylinder(radius: float, length: float, center, axis=(0, 0, 1)):
     """Cylinder centred on ``center``, axis ``axis``, length ``length``."""
     d = gp_Dir(*axis)
-    start = gp_Pnt(*(c - a * length / 2.0 for c, a in zip(center, axis)))
+    start = gp_Pnt(*(c - a * length / 2.0 for c, a in zip(center, axis, strict=True)))
     return BRepPrimAPI_MakeCylinder(gp_Ax2(start, d), radius, length).Shape()
 
 
@@ -56,20 +55,27 @@ def _box(size, center):
 
 
 def _cut(a, b):
-    return BRepAlgoAPI_Cut(a, b).Shape()
+    cut = BRepAlgoAPI_Cut(a, b)
+    if not cut.IsDone():
+        raise RuntimeError("Failed Boolean cut")
+    return cut.Shape()
 
 
 def _fuse(*parts):
     out = parts[0]
     for part in parts[1:]:
-        out = BRepAlgoAPI_Fuse(out, part).Shape()
+        fuse = BRepAlgoAPI_Fuse(out, part)
+        if not fuse.IsDone():
+            raise RuntimeError("Failed Boolean fuse")
+        out = fuse.Shape()
     return out
 
 
 def _write(shape, name: str, out: Path) -> None:
     path = out / name
     writer = STEPControl_Writer()
-    writer.Transfer(shape, STEPControl_AsIs)
+    if writer.Transfer(shape, STEPControl_AsIs) != IFSelect_RetDone:
+        raise RuntimeError("STEP transfer failed")
     if writer.Write(str(path)) != IFSelect_RetDone:
         raise RuntimeError(f"STEP write failed: {path}")
 
@@ -94,7 +100,7 @@ def _parts(out: Path, hole_y: float) -> None:
     # Back web at x=242 joins the cheeks and the rod; it stays below the
     # bracket (z=24..36) so only the pin enters the bracket hole.
     web = _box((4, 44, 9), (242, 0, 17.5))
-    # Pin r=4 along Z at (260, 0, 30), length 60; it is fused to the clevis
+    # Pin r=4.05 along Z at (260, 0, 30), length 60; it is fused to the clevis
     # so the tool sees one moving solid, exactly as a press-fit pin would be.
     pin = _cylinder(PIN_R, 60.0, (260, 0, 30), (0, 0, 1))
     clevis = _fuse(rod, upper, lower, web, pin)
@@ -151,5 +157,9 @@ def build(out: Path, name: str, hole_y: float, required: float) -> None:
 
 
 if __name__ == "__main__":
-    build(HERE / "cylinder_clvis", "RodEndClevis", OFFSET_Y, 0.10)
-    build(HERE / "cylinder_clvis_fixed", "RodEndClevisFixed", 0.0, 0.10)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", required=True, type=Path)
+    target = parser.parse_args().out
+    target.mkdir(parents=True, exist_ok=False)
+    build(target / "cylinder_clvis", "RodEndClevis", OFFSET_Y, 0.10)
+    build(target / "cylinder_clvis_fixed", "RodEndClevisFixed", 0.0, 0.10)

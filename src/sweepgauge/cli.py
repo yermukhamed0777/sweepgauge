@@ -125,11 +125,18 @@ def _parser() -> argparse.ArgumentParser:
         "assembly-compare",
         help="compare two mechanism assemblies at matched poses and fail on regressions",
     )
+    ac.add_argument("--json", action="store_true", help="print the comparison as JSON")
     ac.add_argument("baseline", help="toleranced baseline assembly YAML")
     ac.add_argument("candidate", help="toleranced candidate assembly YAML")
     ac.add_argument("--out", required=True, help="new report directory for JSON, CSV, Markdown and HTML")
-    ac.add_argument("--reserve-mm", type=float, default=0.0, help="extra clearance margin required above the required gap")
-    ac.add_argument("--allow-incomparable", action="store_true", help="compare even when checks, sampling or tolerances differ")
+    ac.add_argument(
+        "--reserve-mm", type=float, default=0.0, help="extra clearance margin required above the required gap"
+    )
+    ac.add_argument(
+        "--allow-incomparable",
+        action="store_true",
+        help="compare even when checks, sampling or tolerances differ",
+    )
 
     pair = sub.add_parser("compare", help="gate a revision and measure both designs at critical poses")
     pair.add_argument("baseline")
@@ -464,7 +471,7 @@ def _dispatch(args: argparse.Namespace) -> CommandOutcome:
     if args.command == "assembly-compare":
         from .revision import compare_assemblies
 
-        out = _prepare_output(args.out, [Path(args.baseline), Path(args.candidate)])
+        out = Path(args.out)
         doc, text, code = compare_assemblies(
             args.baseline,
             args.candidate,

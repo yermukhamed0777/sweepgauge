@@ -20,6 +20,16 @@ python -m sweepgauge doctor --json
 
 This experimental project welcomes [contributions](CONTRIBUTING.md), especially minimal STEP examples with known clearances from different CAD exporters. Use synthetic geometry you can share. Include expected values and units. See [surface maps, statistical studies and continuous adjustment](docs/studies.md) for a worked example.
 
+## Compare two assembly revisions
+
+From the source root, try the [synthetic clevis benchmark](benchmarks/realworld/README.md).
+
+```sh
+python -m sweepgauge assembly-compare benchmarks/realworld/cylinder_clvis/check.yaml benchmarks/realworld/cylinder_clvis_fixed/check.yaml --reserve-mm 0.002 --out review
+```
+
+Open `review/report.html` to inspect the matched poses and both 3D reports. Read the [comparison contract](docs/assembly-comparison.md) before using exit codes in CI. An unchanged design can still have interference.
+
 ## Review a multi-joint transfer cell
 
 After installation, run these commands from an activated environment in a fresh directory.

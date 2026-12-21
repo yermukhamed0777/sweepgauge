@@ -35,8 +35,6 @@ from .model import (
 )
 from .motion import Matrix4, apply_matrix
 
-_PART_CACHE: dict[int, tuple[Assembly, Any, dict[str, Any], dict[str, ImportMetadata], list[dict[str, Any]]]] = {}
-
 
 def _branches(links: dict[str, Link], a: str, b: str) -> dict[str, list[Link]]:
     """Cancel common rigid ancestors before bounding relative displacement."""
@@ -209,9 +207,6 @@ SHORT = "BUDGET_SHORTFALL"
 
 def _prepare(model: Assembly) -> tuple[Any, dict[str, Any], dict[str, ImportMetadata], list[dict[str, Any]]]:
     """Load the fixed parts once so matched-pose evaluation stays cheap."""
-    cached = _PART_CACHE.get(id(model))
-    if cached is not None and cached[0] is model:
-        return cached[1:]
     api = _occt()
     solids: dict[str, Any] = {}
     meta: dict[str, ImportMetadata] = {}
@@ -233,16 +228,29 @@ def _prepare(model: Assembly) -> tuple[Any, dict[str, Any], dict[str, ImportMeta
                 "aabb_mm": meta[key].aabb_mm,
             }
         )
-    _PART_CACHE[id(model)] = (model, api, solids, meta, links)
     return api, solids, meta, links
 
 
 def pair_at(model: Assembly, a: str, b: str, t: float) -> dict[str, Any]:
     """Measure one pair at an arbitrary waypoint index without re-running the sweep."""
     _verify(model)
-    if a == b or a not in {link.part.id for link in model.links} or b not in {link.part.id for link in model.links}:
+    if (
+        a == b
+        or a not in {link.part.id for link in model.links}
+        or b not in {link.part.id for link in model.links}
+    ):
         raise ConfigError("pair_at requires two distinct existing part IDs", location=f"{a}/{b}")
-    api, solids, meta, _links = _prepare(model)
+    return _pair_at(model, a, b, t, _prepare(model))
+
+
+def _pair_at(
+    model: Assembly,
+    a: str,
+    b: str,
+    t: float,
+    prepared: tuple[Any, dict[str, Any], dict[str, ImportMetadata], list[dict[str, Any]]],
+) -> dict[str, Any]:
+    api, solids, meta, _links = prepared
     precision = _enforce_precision_policy(meta[a], meta[b], model.checks.numerical_allowance_mm)
     poses = model.transforms(t)
     raw = OcctBackend.query(
@@ -250,7 +258,7 @@ def pair_at(model: Assembly, a: str, b: str, t: float) -> dict[str, Any]:
         lambda: _placed(api, solids[a], poses[a]),
         _placed(api, solids[b], poses[b]),
         t,
-        f"q{int(round(t * 1000)):06d}",
+        f"q{round(t * 1000):06d}",
         poses[a],
         min(meta[a].volume_mm3, meta[b].volume_mm3),
     )
@@ -380,27 +388,7 @@ def analyze_assembly(
     ):
         raise ConfigError("Supply two distinct assembly IDs and a surface level from 0 to 5")
     _verify(model)
-    api = _occt()
-    solids = {}
-    meta = {}
-    links = []
-    for link in model.links:
-        key = link.part.id
-        solids[key], meta[key] = _load_part(link.part, api)
-        links.append(
-            {
-                "id": key,
-                "parent": link.parent,
-                "kind": link.motion.kind if link.motion else "fixed",
-                "axis": link.motion.axis if link.motion else None,
-                "origin_mm": link.motion.origin_mm if link.motion else None,
-                "unit": link.motion.coordinate_unit if link.motion else None,
-                "values": link.values,
-                "sha256": link.part.digest,
-                "tolerance": asdict(link.tolerance),
-                "aabb_mm": meta[key].aabb_mm,
-            }
-        )
+    api, solids, meta, links = _prepare(model)
     pairs = [_assess(model, api, solids, meta, a, b) for a, b in combinations(solids, 2)]
     _verify(model)
     count = {

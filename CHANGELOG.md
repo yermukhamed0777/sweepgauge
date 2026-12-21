@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Compare v2 assemblies at matched poses and check screened interval reserves.
+- Include the generated clevis benchmark in source archives and test it from the installed wheel.
+
 ## 0.1.0rc7 (source preview)
 
 - Map sampled STEP surface clearances at a pair's critical pose.

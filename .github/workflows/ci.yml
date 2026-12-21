@@ -56,7 +56,7 @@ jobs:
         run: python -m sweepgauge doctor --json
       - name: Native and CLI suites
         run: python -m pytest tests/integration tests/cli tests/regression -q
-      # Regression guard: the fixed design must screen with a positive certified
+      # Regression guard: the fixed design must screen with a positive screened
       # margin, and the original must still fail with a real overlap.  The fixed
       # design's minimum margin is 0.008338 mm, so the CI floor is 0.002 mm;
       # a 0.01 mm floor would reject the valid fixed design.
@@ -75,8 +75,8 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -e ".[dev]"
-      - run: python -m ruff check src tests scripts benchmarks/k14
-      - run: python -m ruff format --check src tests scripts benchmarks/k14
+      - run: python -m ruff check src tests scripts benchmarks/k14 benchmarks/realworld
+      - run: python -m ruff format --check src tests scripts benchmarks/k14 benchmarks/realworld
       - run: python -m mypy src/sweepgauge
       - run: python -m build
       - run: python -m pip install "twine>=6,<7"

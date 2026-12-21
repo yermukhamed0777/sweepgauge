@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import jsonschema
 import pytest
-
 from conftest import run_cli
 
 from sweepgauge.examples import generate_example
@@ -78,7 +78,7 @@ def test_identical_inputs_are_clean(cell: Path, same: Path, tmp_path: Path) -> N
 
 def test_regression_is_reported(cell: Path, regressed: Path, tmp_path: Path) -> None:
     out = tmp_path / "out"
-    proc = _compare(cell, cell / BASELINE, regressed, out)
+    proc = _compare(cell, cell / BASELINE, regressed, out, "--allow-incomparable")
 
     assert proc.returncode == 1, proc.stdout
     payload = json.loads((out / "comparison.json").read_text(encoding="utf-8"))
@@ -102,6 +102,7 @@ def test_reserve_escalates_every_pair(cell: Path, regressed: Path, tmp_path: Pat
         cell / BASELINE,
         regressed,
         out,
+        "--allow-incomparable",
         "--reserve-mm",
         "19",
     )
@@ -152,3 +153,64 @@ def test_existing_output_directory_is_not_reused(cell: Path, same: Path, tmp_pat
     second = _compare(cell, cell / BASELINE, same, out)
     assert second.returncode == 2
     assert "output directory exists and is not empty" in (second.stdout + second.stderr)
+
+
+def test_identical_manifest_changed_step_and_atomic_output(cell, tmp_path):
+    import shutil
+
+    from sweepgauge import OutputError, compare_assemblies
+
+    left = tmp_path / "left"
+    right = tmp_path / "right"
+    for folder in (left, right):
+        shutil.copytree(cell, folder)
+    shutil.copyfile(left / "raised.step", left / "gate.step")
+    out = tmp_path / "review"
+    doc, _, code = compare_assemblies(left / CHECK, right / CHECK, out)
+    assert code == 1 and not doc["identical_inputs"] and doc["changed_step_ids"] == ["Gate"]
+    assert _pair(doc, "Gate", "Tool")["classification"] == "NEW_OVERLAP"
+    assert (out / "baseline/report.html").exists() and (out / "candidate/report.html").exists()
+    with pytest.raises(OutputError):
+        compare_assemblies(left / CHECK, right / CHECK, out)
+
+
+def test_motion_requires_explicit_opt_in(cell, regressed, tmp_path):
+    p = _compare(cell, cell / BASELINE, regressed, tmp_path / "out", "--json")
+    assert p.returncode == 2
+    assert "Gate joint values differs" in json.loads(p.stdout)["comparability"]["reasons"]
+
+
+@pytest.mark.parametrize("bad", [-1, float("inf"), float("nan"), True, "1"])
+def test_invalid_reserve(bad):
+    from sweepgauge import ConfigError, compare_assemblies
+
+    with pytest.raises(ConfigError):
+        compare_assemblies("missing", "missing", reserve_mm=bad)
+
+
+def test_pair_order_and_strict_reserve(tmp_path):
+    import shutil
+
+    import yaml
+
+    from sweepgauge import compare_assemblies
+
+    bench = Path(__file__).parents[2] / "benchmarks/realworld"
+    old = bench / "cylinder_clvis/check.yaml"
+    new = bench / "cylinder_clvis_fixed/check.yaml"
+    shuffled = tmp_path / "shuffled"
+    shutil.copytree(new.parent, shuffled)
+    raw = yaml.safe_load(new.read_text())
+    raw["parts"].reverse()
+    path = shuffled / "check.yaml"
+    path.write_text(json.dumps(raw))
+    doc, _, code = compare_assemblies(old, path, reserve_mm=0.002)
+    schema = json.loads((Path(__file__).parents[2] / "schemas/assembly-comparison-v2.json").read_bytes())
+    jsonschema.validate(json.loads(json.dumps(doc)), schema)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({"command": "assembly-compare"}, schema)
+    assert code == 0 and doc["summary"]["pairs_compared"] == 3
+    assert _pair(doc, "RodClevis", "Bracket")["classification"] == "IMPROVED"
+    strict, _, code = compare_assemblies(old, path, reserve_mm=0.01)
+    assert code == 3 and strict["status"] == "RESERVE_UNPROVEN"
+    assert min(p["candidate_margin_mm"] for p in strict["pairs"]) == pytest.approx(0.008338, abs=1e-6)

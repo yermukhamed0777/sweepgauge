@@ -5,4 +5,5 @@ recursive-include tests *.py *.step *.yaml
 recursive-include scripts *.py *.cjs
 include benchmarks/k14/README.md benchmarks/k14/Print-K14.pdf benchmarks/k14/Record-K14.html
 include benchmarks/k14/bench.py benchmarks/k14/form.py benchmarks/k14/print_kit.py
+recursive-include benchmarks/realworld *.md *.step *.yaml *.py
 global-exclude *.py[cod]

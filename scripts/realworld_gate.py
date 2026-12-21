@@ -3,12 +3,13 @@
 
 The fixed design has a positive clearance; the original design has a genuine
 interference.  The gate fails if either expectation is broken or if the fixed
-design's certified margin falls below a small regression floor.
+design's screened margin falls below a small regression floor.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import sys
 import tempfile
@@ -19,9 +20,9 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXED_CONFIG = ROOT / "benchmarks/realworld/cylinder_clvis_fixed/check.yaml"
 OLD_CONFIG = ROOT / "benchmarks/realworld/cylinder_clvis/check.yaml"
 
-# The fixed design's minimum certified margin is 0.008338 mm.  A 0.01 mm gate
+# The fixed design's minimum screened margin is 0.008338 mm.  A 0.01 mm gate
 # would reject that valid design, so keep the CI floor well below it.
-MIN_CERTIFIED_MARGIN_MM = 0.002
+MIN_SCREENED_MARGIN_MM = 0.002
 MIN_OVERLAP_VOLUME_MM3 = 1.0
 CRITICAL_PAIR = ("RodClevis", "Bracket")
 
@@ -47,6 +48,7 @@ def run_assembly(config: Path, out: Path) -> tuple[int, dict[str, Any]]:
         cwd=ROOT,
         text=True,
         capture_output=True,
+        timeout=120,
     )
     try:
         payload = json.loads(proc.stdout)
@@ -78,7 +80,36 @@ def find_pair(payload: dict[str, Any], pair: tuple[str, str]) -> dict[str, Any]:
     raise AssertionError(f"pair {pair[0]}/{pair[1]} not found in a {payload['status']} result")
 
 
+def check_pairs(payload: dict[str, Any]) -> None:
+    expected = {
+        frozenset(pair)
+        for pair in (CRITICAL_PAIR, ("CylinderBody", "RodClevis"), ("CylinderBody", "Bracket"))
+    }
+    rows = payload["pairs"]
+    require(len(rows) == payload["pair_count"] == 3, "Expected three pairs")
+    require({frozenset((p["a"], p["b"])) for p in rows} == expected, "Wrong clevis pairs")
+    for status, count in payload["counts"].items():
+        require(count == sum(p["status"] == status for p in rows), "Pair count mismatch")
+    for row in rows:
+        c = row["critical"]
+        require(c["trusted"] and not c["volume_unresolved"] and not c["error"], "Untrusted clevis sample")
+        require(c["gap_mm"] is not None and math.isfinite(c["gap_mm"]), "Invalid distance")
+        if row["status"] == "SCREENED_UNDER_ASSUMPTIONS":
+            margin = row["margin_mm"]
+            require(margin is not None and math.isfinite(margin) and margin > 0, "Invalid screened margin")
+            end = 0.0
+            for leaf in row["intervals"]:
+                require(
+                    leaf["lo"] == end and leaf["hi"] > end and leaf["state"] == row["status"], "Bad interval"
+                )
+                end = leaf["hi"]
+            require(end == 1 and min(x["margin_mm"] for x in row["intervals"]) == margin, "Incomplete screen")
+        else:
+            require(c["volume_mm3"] is not None and math.isfinite(c["volume_mm3"]), "Invalid volume")
+
+
 def check_fixed(payload: dict[str, Any]) -> float:
+    check_pairs(payload)
     require(payload["exit_code"] == 0, f"fixed exit code is {payload['exit_code']}")
     require(
         payload["status"] == "SCREENED_UNDER_ASSUMPTIONS",
@@ -115,9 +146,9 @@ def check_fixed(payload: dict[str, Any]) -> float:
         )
         require(pair["margin_mm"] is not None, f"{pair['a']}/{pair['b']} has no margin")
         require(
-            pair["margin_mm"] >= MIN_CERTIFIED_MARGIN_MM,
+            pair["margin_mm"] >= MIN_SCREENED_MARGIN_MM,
             f"{pair['a']}/{pair['b']} margin {pair['margin_mm']} is below "
-            f"the CI floor {MIN_CERTIFIED_MARGIN_MM}",
+            f"the CI floor {MIN_SCREENED_MARGIN_MM}",
         )
         margins.append(pair["margin_mm"])
 
@@ -127,13 +158,14 @@ def check_fixed(payload: dict[str, Any]) -> float:
         f"{CRITICAL_PAIR[0]}/{CRITICAL_PAIR[1]} is {critical['status']}",
     )
     require(
-        critical["margin_mm"] >= MIN_CERTIFIED_MARGIN_MM,
-        f"critical pair margin {critical['margin_mm']} is below the CI floor {MIN_CERTIFIED_MARGIN_MM}",
+        critical["margin_mm"] >= MIN_SCREENED_MARGIN_MM,
+        f"critical pair margin {critical['margin_mm']} is below the CI floor {MIN_SCREENED_MARGIN_MM}",
     )
     return min(margins)
 
 
 def check_negative(payload: dict[str, Any]) -> dict[str, Any]:
+    check_pairs(payload)
     require(payload["exit_code"] == 1, f"old exit code is {payload['exit_code']}")
     require(payload["status"] == "FAIL", f"old status is {payload['status']}")
     counts = payload["counts"]
@@ -198,6 +230,19 @@ def check_negative(payload: dict[str, Any]) -> dict[str, Any]:
         f"{critical['critical']['volume_mm3']} is below "
         f"{MIN_OVERLAP_VOLUME_MM3} mm^3",
     )
+    # The slot removes one half of the offset pin crescent. Integrate two
+    # circular segments above the common chord through the 12 mm plate.
+    r, bore, d = 4.05, 4.2, 0.30
+    x = (bore**2 - r**2 - d**2) / (2 * d)
+
+    def segment(radius: float, height: float) -> float:
+        return radius**2 * math.acos(height / radius) - height * math.sqrt(radius**2 - height**2)
+
+    expected = 6 * (segment(r, x) - segment(bore, x + d))
+    require(critical["critical"]["t"] == 1, "Expected a terminal overlap")
+    require(
+        math.isclose(critical["critical"]["volume_mm3"], expected, abs_tol=1e-4), "Unexpected crescent volume"
+    )
     return critical["critical"]
 
 
@@ -221,7 +266,7 @@ def main() -> int:
     print(f"old: {negative['status']} exit={negative_rc} critical_overlap={overlap['volume_mm3']:.6f} mm^3")
     print(
         "real-world gate: OK "
-        f"(fixed margin floor {MIN_CERTIFIED_MARGIN_MM:.3f} mm; "
+        f"(fixed margin floor {MIN_SCREENED_MARGIN_MM:.3f} mm; "
         f"overlap floor {MIN_OVERLAP_VOLUME_MM3:.1f} mm^3)"
     )
     return 0
