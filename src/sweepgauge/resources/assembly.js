@@ -133,6 +133,7 @@ function heat(){
 }
 matrix();
 if(data.surface){
+ $("surfaceFile").href="surface.csv";
  $("surface").hidden=false;
  for(const k of data.surface.pair)el("option",$("faceSide"),k).value=k;
  $("faceSide").onchange=draw;

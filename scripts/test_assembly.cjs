@@ -8,6 +8,7 @@ p.on("pageerror",e=>errors.push(e.message))
 p.on("request",r=>{if(/^https?:/.test(r.url()))errors.push(r.url())})
 await p.goto(url.pathToFileURL(path.resolve(html)).href)
 assert.deepEqual(errors,[])
+assert.equal(await p.locator("#surfaceFile").getAttribute("href"),await p.locator("#surface").isVisible()?"surface.csv":null)
 if(await p.locator("#surface").isVisible()){
  for(const width of [375,768,1440]){
   await p.setViewportSize({width,height:900})
