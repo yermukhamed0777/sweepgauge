@@ -5,13 +5,13 @@ const fmt=n=>n==null?"unknown":String(+n.toPrecision(7)), unit=q=>q==="deg"?"°"
 const label=s=>s==="SCREENED_UNDER_ASSUMPTIONS"?"Screened under assumptions":s;
 const tag=(el,s)=>{el.className="tag "+s; el.textContent=label(s)};
 const el=(type,parent,text)=>{const node=document.createElement(type);node.textContent=text;parent.appendChild(node);return node};
-const priority={FAIL:0,UNRESOLVED:1,SCREENED_UNDER_ASSUMPTIONS:2};
+const priority={FAIL:0,BUDGET_SHORTFALL:0.5,UNRESOLVED:1,SCREENED_UNDER_ASSUMPTIONS:2};
 pairs.sort((a,b)=>priority[a.status]-priority[b.status]);
 let selected=pairs.find(p=>p.a===rep.pair[0]&&p.b===rep.pair[1]), yaw=-.88,pitch=.68,zoom=1,isolated=false,timer;
 $("name").textContent=data.name;
 tag($("status"),data.status);
 $("summary").textContent=[parts.length+" parts",pairs.length+" pairs",data.counts.FAIL+" failing",
- data.counts.UNRESOLVED+" unresolved",data.evaluations+" measurements","Required gap "+fmt(data.checks.required_gap_mm)+" mm"].join("   ·   ");
+ data.counts.BUDGET_SHORTFALL+" shortfalls",data.counts.UNRESOLVED+" unresolved",data.evaluations+" measurements","Required gap "+fmt(data.checks.required_gap_mm)+" mm"].join("   ·   ");
 $("export").textContent="Exported pose at t = "+rep.t+" for "+rep.pair.join(" / ")+".";
 $("time").max=frames.length-1;
 function world(m,x,y,z){return [0,1,2].map(i=>m[i][0]*x+m[i][1]*y+m[i][2]*z+m[i][3])}
@@ -74,7 +74,54 @@ function draw(){
 }
 function stop(){clearInterval(timer);timer=null;$("play").textContent="Play"}
 function jump(){stop();$("time").value=frames.findIndex(f=>f.t===selected.critical.t);draw()}
+const cells=[];
+function paint(btn,state,margin){
+ const screened=state==="SCREENED_UNDER_ASSUMPTIONS";
+ btn.style.background=screened?("hsl(163 53% "+(92-34*Math.min(1,margin/data.checks.required_gap_mm))+"%)"):
+   state==="FAIL"?"#ffaba5":state==="BUDGET_SHORTFALL"?"#ffdb88":"#dce3ea";
+ btn.textContent=screened?fmt(margin):state==="FAIL"?"F":state==="BUDGET_SHORTFALL"?"S":"?";
+}
+function matrix(){
+ const table=$("matrix"),head=el("tr",table,"");
+ el("th",head,"mm");
+ for(const part of parts)el("th",head,part.id);
+ for(const a of parts){
+  const tr=el("tr",table,"");
+  el("th",tr,a.id);
+  for(const b of parts){
+   const td=el("td",tr,"");
+   if(a===b){td.textContent="—";continue}
+   const p=pairs.find(v=>(v.a===a.id&&v.b===b.id)||(v.b===a.id&&v.a===b.id));
+   const btn=el("button",td,"");
+   paint(btn,p.status,p.margin_mm);
+   btn.title=a.id+" / "+b.id+" · "+label(p.status)+(p.margin_mm==null?"":" · "+fmt(p.margin_mm)+" mm");
+   btn.setAttribute("aria-label",btn.title);
+   btn.onclick=()=>{selected=p;$("filter").value="";list();jump()};
+   cells.push([btn,p]);
+  }
+ }
+}
+function heat(){
+ for(const [btn,p] of cells)btn.setAttribute("aria-pressed",String(selected===p));
+ const p=selected;
+ $("pairName").textContent=p.a+" / "+p.b+" · "+label(p.status);
+ $("stack").textContent="Nominal "+label(p.nominal_status)+" · Target "+fmt(p.target_mm)+" mm · Stack "+fmt(p.budget_mm)+" mm"+
+   p.terms.map(v=>" · "+v.part+" "+v.source+" "+fmt(v.mm)).join("");
+ $("bands").replaceChildren();
+ for(const x of p.intervals){
+  const btn=el("button",$("bands"),"");
+  paint(btn,x.heat,x.margin_mm);
+  if(x.margin_mm!=null)btn.textContent="+";
+  btn.style.flexGrow=String(x.hi-x.lo);
+  btn.title="t = "+x.lo+" to "+x.hi+" · "+label(x.heat)+(x.margin_mm==null?"":" · Reserve "+fmt(x.margin_mm)+" mm");
+  btn.setAttribute("aria-label",btn.title);
+  btn.onfocus=btn.onmouseenter=btn.onclick=()=>{$("reading").textContent=btn.title};
+  if(x.lo<=p.critical.t&&p.critical.t<=x.hi)$("reading").textContent=btn.title;
+ }
+}
+matrix();
 function list(){
+ heat();
  const box=$("pairs");box.replaceChildren();
  for(const p of pairs){
   if($("filter").value&&p.status!==$("filter").value)continue;

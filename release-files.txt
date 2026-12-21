@@ -64,6 +64,7 @@ src/sweepgauge/reporting/csv_report.py
 src/sweepgauge/reporting/html_report.py
 src/sweepgauge/reporting/json_report.py
 src/sweepgauge/reporting/search.py
+src/sweepgauge/resolution.py
 src/sweepgauge/resources/assembly.html
 src/sweepgauge/resources/assembly.js
 src/sweepgauge/resources/viewer.css

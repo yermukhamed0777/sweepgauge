@@ -117,3 +117,84 @@ def test_assembly_schema():
     bad["parts"][1]["joint"]["values_mm"] = [1, 2, 3]
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(bad, schema)
+
+
+def bounded():
+    d = manifest()
+    d["tolerances"] = {
+        k: dict(material_mm=0.1, mount_mm=0.2, index_deg=60 if k == "Arm" else 0)
+        for k in ["Arm", "Tool", "Stop"]
+    }
+    return d
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("index_deg", 181),
+        ("material_mm", -1),
+        ("mount_mm", True),
+        ("index_deg", "1"),
+        ("other", 1),
+        ("mount_mm", None),
+    ],
+)
+def test_bad_stack(tmp_path, key, value):
+    d = bounded()
+    d["tolerances"]["Arm"][key] = value
+    with pytest.raises(ConfigError):
+        load(tmp_path, d)
+
+
+def test_all_ids_required(tmp_path):
+    d = bounded()
+    d["tolerances"]["Tool"]["index_deg"] = 1
+    with pytest.raises(ConfigError):
+        load(tmp_path, d)
+    del d["tolerances"]["Tool"]
+    with pytest.raises(ConfigError):
+        load(tmp_path, d)
+    d["tolerances"]["Missing"] = d["tolerances"]["Arm"]
+    with pytest.raises(ConfigError):
+        load(tmp_path, d)
+
+
+def test_shared_rotation_and_mount_cancel_but_material_remains(tmp_path):
+    from sweepgauge.assembly import _stack
+
+    d = bounded()
+    jsonschema.validate(d, json.loads(Path("schemas/assembly-v2.json").read_bytes()))
+    links = {n.part.id: n for n in load(tmp_path, d).links}
+    meta = SimpleNamespace(aabb_mm=(1, 2, 0, 4, 6, 0), max_topology_tolerance_mm=0)
+    branch = _branches(links, "Tool", "Stop")["Tool"]
+    terms = _stack(branch, links["Tool"], meta)
+    assert terms[-1]["mm"] == pytest.approx(5 + 4 + 1e-6)
+    assert sum(x["mm"] for x in terms) == pytest.approx(9.500001)
+    shared = _branches(links, "Arm", "Tool")
+    assert sum(x["mm"] for k, b in shared.items() for x in _stack(b, links[k], meta)) == pytest.approx(0.4)
+
+
+def test_grid_exhaustive_equal_cost_combinations():
+    from sweepgauge.resolution import _grid
+
+    grid = _grid(["A", "B"], [(2, 0, 0), (0, -3, 0)], 2, 0.5)
+    assert len(grid) == 13 and grid[0] == {}
+    assert {"A": (0.5, 0, 0), "B": (0, -0.5, 0)} in grid
+    assert sum(len(v) == 2 for v in grid) == 4
+
+
+@pytest.mark.parametrize(
+    ("ray", "steps", "mm"),
+    [
+        ((0, 0, 0), 1, 1),
+        ((math.nan, 1, 1), 1, 1),
+        ((1, 1, 1), 128, 1),
+        ((1, 1, 1), 1, 0),
+        ((1, 1, 1), 1, math.inf),
+    ],
+)
+def test_grid_rejects_invalid_search(ray, steps, mm):
+    from sweepgauge.resolution import _grid
+
+    with pytest.raises(ConfigError):
+        _grid(["A", "B"], [ray], steps, mm)

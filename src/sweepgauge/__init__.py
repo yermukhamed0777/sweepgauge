@@ -19,6 +19,7 @@ from .errors import (
 from .manufacturing import Tolerances, optimize, tolerance
 from .mechanism import Assembly, load_assembly
 from .motion import pose_matrix, rotate_point, translate_point
+from .resolution import resolve
 
 __all__ = [
     "Assembly",
@@ -41,6 +42,7 @@ __all__ = [
     "load_config",
     "optimize",
     "pose_matrix",
+    "resolve",
     "rotate_point",
     "tolerance",
     "translate_point",

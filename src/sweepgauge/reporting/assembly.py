@@ -16,7 +16,25 @@ def render(model: Assembly, doc: dict[str, Any], solids: dict[str, Any]) -> str:
     html = root.joinpath("assembly.html").read_text(encoding="utf8")
     script = root.joinpath("assembly.js").read_text(encoding="utf8")
     digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
-    pairs = [{k: p[k] for k in ("a", "b", "status", "evaluations", "critical")} for p in doc["pairs"]]
+    pairs = [
+        {
+            k: p[k]
+            for k in (
+                "a",
+                "b",
+                "status",
+                "evaluations",
+                "critical",
+                "margin_mm",
+                "budget_mm",
+                "target_mm",
+                "intervals",
+                "terms",
+                "nominal_status",
+            )
+        }
+        for p in doc["pairs"]
+    ]
     steps = max(2, min(64, 256 // model.segments))
     times = {i / steps for i in range(model.segments * steps + 1)}
     times.update(p["critical"]["t"] for p in pairs)

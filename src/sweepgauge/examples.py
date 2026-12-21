@@ -184,6 +184,18 @@ sampling: {max_depth: 10, max_poses_per_pair: 257}
 """
             + _HINGE_CHECKS
         )
+        yaml(
+            "toleranced.yaml",
+            cell
+            + """
+tolerances:
+  Base: {material_mm: 0.03, mount_mm: 0.01, index_deg: 0}
+  Arm: {material_mm: 0.03, mount_mm: 0.01, index_deg: 0.05}
+  Slide: {material_mm: 0.03, mount_mm: 0.01, index_deg: 0}
+  Tool: {material_mm: 0.03, mount_mm: 0.01, index_deg: 0}
+  Gate: {material_mm: 0.48, mount_mm: 0.04, index_deg: 0}
+""",
+        )
         yaml("check.yaml", cell)
         yaml("revised.yaml", cell.replace("gate.step", "raised.step"))
     elif name == "rocker":

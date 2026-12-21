@@ -60,7 +60,7 @@ Sum both branches' bounds and subtract that sum and the numerical allowance from
 | 0 | Every interval of every pair screened under assumptions |
 | 1 | At least one reliable overlap or below-gap sample, even if other pairs are unresolved |
 | 2 | Invalid manifest, import, precision or operational error |
-| 3 | No reliable failure but at least one unresolved pair |
+| 3 | No nominal failure but at least one unresolved pair or budget shortfall |
 
 ## Artifacts and API
 
@@ -79,3 +79,40 @@ print(result["status"], result["counts"])
 ## Independent example check
 
 At t = 0.5 the arm rotates 90 degrees and the slide extends 4 mm. The tool occupies X from −1 to 1, Y from 20 to 24 and Z from 6 to 8 mm. The gate occupies X from 0 to 4, Y from 20 to 28 and Z from 6 to 8 mm. The intersection measures 1 × 4 × 2 = 8 mm³. Endpoint separations are √397 and √685 mm. Raising the gate's lower face to Z = 10 mm leaves at least 2 mm of vertical separation from the tool. This is an idealized geometry benchmark. Physical assemblies and manufacturing variation require separate validation.
+
+
+## Assembly tolerances
+
+Run `python -m sweepgauge example cell --out cell`. The optional top-level mapping in `cell/toleranced.yaml` gives **absolute one-sided bounds** for each ID. If omitted, all terms are zero. When present, include every ID exactly once and all three fields even for zeros. The loader enforces joint compatibility and ID coverage beyond the JSON schema.
+
+```yaml
+tolerances:
+  Base: {material_mm: 0.03, mount_mm: 0.01, index_deg: 0}
+  Arm: {material_mm: 0.03, mount_mm: 0.01, index_deg: 0.05}
+  Slide: {material_mm: 0.03, mount_mm: 0.01, index_deg: 0}
+  Tool: {material_mm: 0.03, mount_mm: 0.01, index_deg: 0}
+  Gate: {material_mm: 0.48, mount_mm: 0.04, index_deg: 0}
+```
+
+- `material_mm` bounds outward geometry variation of this solid alone. Every actual material point must lie within this distance of nominal material in its own frame.
+- `mount_mm` bounds the Euclidean magnitude of a rigid translation of the link and its descendants. Convert independent Cartesian bounds to the diagonal of their box first.
+- `index_deg` bounds rotation about the specified revolute axis, up to 180 degrees. Use zero for fixed and prismatic joints. Millimetre bounds run from zero to one million.
+
+For each pair, sum the two material terms. Remove shared rigid ancestors from both paths and add each remaining mount bound. Add `2 R sin(index_deg * pi / 360)` for each remaining revolute error. To bound reach R over the entire path, start at the tip box and work back. Take the farthest corner from the nearest rotary pivot, add distances between successive pivots up to the joint in question and include the maximum absolute coordinate of every downstream slide. Add the tip topology allowance and 0.000001 mm padding. This follows by the triangle inequality since a rotation preserves distance to its own pivot. Introducing errors from root to tip leaves descendants nominal at each replacement. Shared motion cancels only if the same rigid error acts on both bodies. Do not use this model for independent bearing play on a shared frame, axis tilt, compliance or statistical yield.
+
+The expanded target equals the required gap plus that sum. Numerical allowance remains separate. A screened expanded path also screens nominally. Otherwise a nonzero stack triggers an independent nominal check with the same per-pass pose budget. A nominal `FAIL` takes priority. `BUDGET_SHORTFALL` means a nominally screened pair has reliable evidence below the expanded target. It does not predict a manufactured collision. Remaining uncertainty returns `UNRESOLVED`. Both latter statuses exit 3. Read the counts for mixed cases. Equality stays borderline. The evidence records the expanded intervals, nominal rerun when needed, and a critical sample prioritizing nominal failure.
+
+The matrix in `report.html` selects a pair and jumps to its critical pose. The strip gives its adaptive intervals in order. For screened intervals the reserve in `heatmap.csv` is the midpoint gap less the displacement bound, numerical allowance and expanded target. The matrix shows the lowest such reserve for fully screened pairs. Unknown reserves are blank in CSV. Check exact values in JSON before rounding. A red cell indicates a nominal failure sample somewhere in that interval. Amber indicates a budget shortfall. Grey requires inspection. These are pair and path maps, with no interpolation of distances on mesh surfaces.
+
+## Search for design changes
+
+```text
+python -m sweepgauge resolve cell/toleranced.yaml --part Gate --direction 0 0 1 --step-mm 1 --steps 5 --out resolved --json
+python -m sweepgauge assembly resolved/solution/design.json --out fresh-check
+```
+
+Repeat `--part` to permit multiple leaves and `--direction` for additional rays shared by those leaves. Each permitted leaf stays put or translates its zero-pose STEP geometry along one normalized ray. The joints and their trajectories stay unchanged. Moves therefore rotate with the part during motion. Review mount fit, functional alignment, strength, travel limits and surrounding equipment separately.
+
+The total number of increments across all leaves cannot exceed `--steps` (1 to 128). The minimum increment is 0.000001 mm and total travel is capped at one million mm. At most 128 nonzero combinations are accepted. The search tests zero first, then all combinations by increasing total displacement. Ties favor greater minimum screened reserve, then enumeration order. Every trial uses reimported STEP, verifies volumes and shifted extents, recomputes the stacks and checks all pairs. The exported winner gets a fresh check. Runtime grows with candidate count, pair count and interval refinement. Limit the permitted moves accordingly.
+
+`search.json` lists tested trials, blocking pairs and the selected moves. `before/` contains the baseline. Success adds `solution/design.json`, independent STEP files and `solution/evidence/`. Exit 3 with `NO_SCREENED_DESIGN` leaves no solution. This says nothing about untested motions, continuous optimality or feasibility outside the grid. Exit 2 signals an input or execution error. Keep the generated folders private if the source geometry is confidential.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0rc6 (private candidate)
+
+- Propagate material, mount and indexing bounds along assembly branches and distinguish nominal interference from tolerance shortfalls.
+- Search permitted combinations of leaf translations, reimport the geometry and recheck every pair.
+- Inspect pair and interval clearance heatmaps offline and export interval reserves to CSV.
+
 ## 0.1.0rc5 (private candidate)
 
 - Add v2 assembly manifests, parent-relative revolute and prismatic motion, rigid attachments and synchronized waypoints.

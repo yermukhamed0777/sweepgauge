@@ -16,6 +16,13 @@ for(const width of [375,768,1440]){
  assert.match(await p.locator("#details").innerText(),/8 mm³/)
  assert.match(await p.locator("#joints").innerText(),/90°/)
 }
+assert.equal(await p.locator("#matrix button").count(),20)
+await p.locator("#matrix button").first().press("Enter")
+assert.match(await p.locator("#pairName").innerText(),/Base/)
+await p.locator("#bands button").first().focus()
+assert.match(await p.locator("#reading").innerText(),/t = 0 to/)
+await p.locator("#matrix button").filter({hasText:"F"}).first().click()
+assert.match(await p.locator("#details").innerText(),/OVERLAP/)
 await p.selectOption("#filter","FAIL");assert.equal(await p.locator("#pairs button").count(),1)
 await p.selectOption("#filter","SCREENED_UNDER_ASSUMPTIONS");assert.equal(await p.locator("#pairs button").count(),9)
 await p.locator("#pairs button").first().click()

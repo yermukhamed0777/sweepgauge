@@ -8,6 +8,7 @@ import json
 import math
 import tempfile
 from collections import deque
+from dataclasses import asdict, replace
 from itertools import combinations, product
 from pathlib import Path
 from typing import Any
@@ -24,7 +25,14 @@ from .geometry.occt import (
 )
 from .geometry.protocol import ImportMetadata
 from .mechanism import IDENTITY, Assembly, Link
-from .model import GEOMETRY_OVERLAP, THRESHOLD_ABOVE, Measurement, classify_measurement, sanitize
+from .model import (
+    GEOMETRY_OVERLAP,
+    THRESHOLD_ABOVE,
+    THRESHOLD_BELOW,
+    Measurement,
+    classify_measurement,
+    sanitize,
+)
 from .motion import Matrix4, apply_matrix
 
 
@@ -207,6 +215,93 @@ def _pair(
     }
 
 
+SHORT = "BUDGET_SHORTFALL"
+
+
+def _stack(branch: list[Link], tip: Link, meta: ImportMetadata) -> list[dict[str, Any]]:
+    """Replace errors root first, leaving downstream coordinates nominal.
+
+    Walk backwards to bound reach across every waypoint segment. Rotation
+    preserves distance to its pivot. Translation adds at most its full stroke
+    from zero. A common rigid ancestor cancels, even for a parent-child pair.
+    """
+    terms: list[dict[str, Any]] = []
+    if tip.tolerance.material_mm:
+        terms.append(dict(part=tip.part.id, source="material", mm=tip.tolerance.material_mm))
+    bounds = meta.aabb_mm
+    corners = list(product(*zip(bounds[:3], bounds[3:], strict=True)))
+    radius = (meta.max_topology_tolerance_mm or 0) + 1e-6
+    pivot = None
+    for node in reversed(branch):
+        tol = node.tolerance
+        if tol.mount_mm:
+            terms.append(dict(part=node.part.id, source="mount", mm=tol.mount_mm))
+        joint = node.motion
+        if joint is None:
+            continue
+        if joint.kind == "prismatic":
+            radius += max(map(abs, node.values))
+            continue
+        origin = joint.origin_mm
+        radius += math.dist(pivot, origin) if pivot else max(math.dist(origin, c) for c in corners)
+        pivot = origin
+        if tol.index_deg:
+            terms.append(
+                dict(
+                    part=node.part.id,
+                    source="index",
+                    radius_mm=radius,
+                    mm=2 * radius * math.sin(math.radians(tol.index_deg) / 2),
+                )
+            )
+    return terms
+
+
+def _assess(
+    model: Assembly, api: Any, solids: dict[str, Any], meta: dict[str, ImportMetadata], a: str, b: str
+) -> dict[str, Any]:
+    links = {v.part.id: v for v in model.links}
+    terms = [
+        term for k, branch in _branches(links, a, b).items() for term in _stack(branch, links[k], meta[k])
+    ]
+    budget = math.fsum(x["mm"] for x in terms)
+    target = model.checks.required_gap_mm + budget
+    expanded = replace(model, checks=replace(model.checks, required_gap_mm=target))
+    result = _pair(expanded, api, solids, meta, a, b)
+    result["expanded_status"] = result["status"]
+    nominal = result["status"]
+    failures = []
+    if budget and nominal != STATUS_SCREENED:
+        base = _pair(model, api, solids, meta, a, b)
+        nominal = base["status"]
+        result["nominal_evidence"] = base
+        result["evaluations"] += base["evaluations"]
+        failures = [
+            s["t"]
+            for s in base["samples"]
+            if s["trusted"] and (s["geometry"] == GEOMETRY_OVERLAP or s["threshold"] == THRESHOLD_BELOW)
+        ]
+        if nominal == STATUS_FAIL:
+            result["status"] = STATUS_FAIL
+            for key in ("critical", "witness_mm"):
+                result[key] = base[key]
+        elif result["status"] == STATUS_FAIL:
+            result["status"] = SHORT if nominal == STATUS_SCREENED else STATUS_UNRESOLVED
+    for leaf in result["intervals"]:
+        state = leaf["state"]
+        if budget and state == STATUS_FAIL:
+            state = SHORT if nominal == STATUS_SCREENED else STATUS_UNRESOLVED
+        leaf["heat"] = state
+        leaf["margin_mm"] = leaf["lower_mm"] - target if state == STATUS_SCREENED else None
+    if nominal == STATUS_FAIL and budget:
+        for leaf in result["intervals"]:
+            if any(leaf["lo"] <= t <= leaf["hi"] for t in failures):
+                leaf.update(heat=STATUS_FAIL, margin_mm=None)
+    margin = min(x["margin_mm"] for x in result["intervals"]) if result["status"] == STATUS_SCREENED else None
+    result.update(nominal_status=nominal, budget_mm=budget, terms=terms, target_mm=target, margin_mm=margin)
+    return result
+
+
 def _verify(assembly: Assembly) -> None:
     for link in assembly.links:
         if hashlib.sha256(link.part.path.read_bytes()).hexdigest() != link.part.digest:
@@ -237,17 +332,21 @@ def analyze_assembly(model: Assembly, *, out: Path | None = None) -> dict[str, A
                 "unit": link.motion.coordinate_unit if link.motion else None,
                 "values": link.values,
                 "sha256": link.part.digest,
+                "tolerance": asdict(link.tolerance),
                 "aabb_mm": meta[key].aabb_mm,
             }
         )
-    pairs = [_pair(model, api, solids, meta, a, b) for a, b in combinations(solids, 2)]
+    pairs = [_assess(model, api, solids, meta, a, b) for a, b in combinations(solids, 2)]
     _verify(model)
     count = {
-        s: sum(p["status"] == s for p in pairs) for s in (STATUS_FAIL, STATUS_UNRESOLVED, STATUS_SCREENED)
+        s: sum(p["status"] == s for p in pairs)
+        for s in (STATUS_FAIL, SHORT, STATUS_UNRESOLVED, STATUS_SCREENED)
     }
     status, code = (
         (STATUS_FAIL, 1)
         if count[STATUS_FAIL]
+        else (SHORT, 3)
+        if count[SHORT]
         else (STATUS_UNRESOLVED, 3)
         if count[STATUS_UNRESOLVED]
         else (STATUS_SCREENED, 0)
@@ -303,12 +402,55 @@ def _write(
             _write_step(folder / "pose" / f"part-{k}.step", _placed(api, solid, matrices[k]))
         with (folder / "pairs.csv").open("w", encoding="utf8", newline="") as f:
             writer = csv.writer(f)
-            writer.writerow(["a", "b", "status", "evaluations", "critical_t", "gap_mm", "volume_mm3"])
+            writer.writerow(
+                [
+                    "a",
+                    "b",
+                    "status",
+                    "evaluations",
+                    "critical_t",
+                    "gap_mm",
+                    "volume_mm3",
+                    "nominal",
+                    "budget_mm",
+                    "target_mm",
+                    "margin_mm",
+                ]
+            )
             for p in doc["pairs"]:
                 c = p["critical"]
                 writer.writerow(
-                    [p["a"], p["b"], p["status"], p["evaluations"], c["t"], c["gap_mm"], c["volume_mm3"]]
+                    [
+                        p["a"],
+                        p["b"],
+                        p["status"],
+                        p["evaluations"],
+                        c["t"],
+                        c["gap_mm"],
+                        c["volume_mm3"],
+                        p["nominal_status"],
+                        p["budget_mm"],
+                        p["target_mm"],
+                        p["margin_mm"],
+                    ]
                 )
+        with (folder / "heatmap.csv").open("w", encoding="utf8", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(["a", "b", "lo", "hi", "heat", "target_mm", "lower_mm", "margin_mm"])
+            for p in doc["pairs"]:
+                for x in p["intervals"]:
+                    writer.writerow(
+                        [
+                            p["a"],
+                            p["b"],
+                            x["lo"],
+                            x["hi"],
+                            x["heat"],
+                            p["target_mm"],
+                            x["lower_mm"],
+                            x["margin_mm"],
+                        ]
+                    )
         (folder / "report.html").write_text(render(model, doc, solids), encoding="utf8")
         (folder / "result.json").write_text(json.dumps(sanitize(doc), allow_nan=False), encoding="utf8")
         if out.exists() or out.is_symlink():

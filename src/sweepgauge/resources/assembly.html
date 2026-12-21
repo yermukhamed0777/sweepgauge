@@ -22,6 +22,19 @@ canvas{display:block;width:100%;height:clamp(290px,46vh,550px);touch-action:none
 #joints{margin-top:12px;overflow-wrap:anywhere}#joints span{display:inline-block;margin:2px 10px 2px 0}
 a{color:#09695f}footer{margin:20px 0;font-size:14px}
 @media(max-width:810px){.grid{grid-template-columns:1fr}section,aside{padding:12px}.controls{gap:6px}button{padding:6px 8px}}
+#heat{margin-top:20px;overflow-wrap:anywhere}
+#heat .scroll{overflow:auto;margin:12px 0}
+#matrix{font-size:14px;border-spacing:3px}
+#matrix th{padding:4px;max-width:12em}
+#matrix td{text-align:center}
+#matrix button{width:100%;min-width:85px}
+#matrix button[aria-pressed=true]{outline:2px solid #123751}
+#heat button{color:#102d42;font-variant-numeric:tabular-nums;border:0}
+#heat button:focus-visible{outline:3px solid #2161e1;outline-offset:-3px}
+#bands{display:flex;overflow:auto;padding:4px 0}
+#bands button{flex:none;border-radius:0;border-right:1px solid white;min-width:14px;padding:0;height:38px}
+#reading{display:block;min-height:3em;margin:8px 0}
+.BUDGET_SHORTFALL{background:#ffe2a3;color:#633701}
 </style>
 <header><b>SweepGauge</b>Assembly review</header>
 <main><div class="bar"><h1 id="name"></h1><span id="status"></span></div><div id="summary"></div>
@@ -32,7 +45,16 @@ a{color:#09695f}footer{margin:20px 0;font-size:14px}
 <output id="position"></output><button id="jump">Critical pose</button></div>
 <div id="joints"></div><div id="details"></div>
 <p class="muted">Drag to orbit, scroll to zoom. Only the critical pose card reports a measured sample. Playback is an illustration.</p>
-</section><aside><div class="bar"><h2>Part pairs</h2><select id="filter" aria-label="Filter pairs"><option value="">All pairs</option><option value="FAIL">Fail</option><option value="UNRESOLVED">Unresolved</option><option value="SCREENED_UNDER_ASSUMPTIONS">Screened</option></select></div><div id="pairs"></div></aside></div>
+</section><aside><div class="bar"><h2>Part pairs</h2><select id="filter" aria-label="Filter pairs"><option value="">All pairs</option><option value="FAIL">Fail</option><option value="BUDGET_SHORTFALL">Shortfall</option><option value="UNRESOLVED">Unresolved</option><option value="SCREENED_UNDER_ASSUMPTIONS">Screened</option></select></div><div id="pairs"></div></aside></div>
+<section id="heat">
+<div class="bar"><h2>Clearance heatmaps</h2><a href="heatmap.csv">Interval data · CSV</a></div>
+<p>Choose a pair to inspect its critical pose. Green numbers show conservative spare clearance in mm after tolerances. Darker green means more reserve. Red F indicates a nominal failure, amber S a budget shortfall and grey ? incomplete evidence.</p>
+<div class="scroll"><table id="matrix" aria-label="Pair clearance reserves"></table></div>
+<h2 id="pairName"></h2><p id="stack"></p>
+<div id="bands" role="group" aria-label="Path intervals in time order"></div>
+<output id="reading" aria-live="polite"></output>
+<p class="muted">Each strip cell represents one adaptive interval in path order. Widths are illustrative. Focus or select a cell for its limits. A failure sample does not imply contact throughout the interval.</p>
+</section>
 <footer><a href="result.json">All measurements and intervals</a> · <a href="pairs.csv">Pair summary</a> · <a href="pose/">Representative STEP pose</a>
 <p id="export"></p>Screening covers the specified synchronized path under the supplied assumptions. Each pair may have a different critical pose. The first detected failure does not establish the onset of contact.</footer></main>
 <script type="application/json" id="data">@DATA@</script><script>@JS@</script></html>

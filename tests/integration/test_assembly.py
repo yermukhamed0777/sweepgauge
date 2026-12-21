@@ -96,3 +96,103 @@ def test_off_midpoint_overlap_two_moving_parts(cell):
     assert doc["status"] == "FAIL" and pair["critical"]["t"] == 0.25
     assert pair["critical"]["volume_mm3"] == pytest.approx(64)
     assert all(s["gap_mm"] > 0 for s in pair["samples"] if s["t"] in (0, 0.5, 1))
+
+
+def test_stack_search_and_heatmap(cell, tmp_path):
+    path = cell / "toleranced.yaml"
+    originals = {p: p.read_bytes() for p in cell.iterdir() if p.is_file()}
+    out = tmp_path / "design with spaces"
+    p = run_cli(
+        "resolve",
+        str(path),
+        "--part",
+        "Gate",
+        "--direction",
+        "0",
+        "0",
+        "2",
+        "--steps",
+        "5",
+        "--step-mm",
+        "1",
+        "--out",
+        str(out),
+        "--json",
+    )
+    assert p.returncode == 0, p.stdout
+    doc = json.loads(p.stdout)
+    assert doc == json.loads((out / "search.json").read_bytes())
+    assert [v["status"] for v in doc["trials"]] == ["FAIL"] * 3 + [
+        "BUDGET_SHORTFALL",
+        "SCREENED_UNDER_ASSUMPTIONS",
+    ]
+    assert doc["selected"]["moves_mm"] == {"Gate": [0, 0, 4]}
+    assert doc["selected"]["margin_mm"] > 0
+    before = json.loads((out / "before/result.json").read_bytes())
+    assert before["counts"]["BUDGET_SHORTFALL"] == 1
+    assert before["counts"]["FAIL"] == 1
+    rows = list(csv.DictReader((out / "before/heatmap.csv").read_text().splitlines()))
+    assert len(rows) == sum(len(x["intervals"]) for x in before["pairs"])
+    assert {x["heat"] for x in rows} >= {"FAIL", "BUDGET_SHORTFALL", "SCREENED_UNDER_ASSUMPTIONS"}
+    assert all(
+        (float(x["margin_mm"]) > 0 if x["heat"] == "SCREENED_UNDER_ASSUMPTIONS" else not x["margin_mm"])
+        for x in rows
+    )
+    after = analyze_assembly(load_assembly(out / "solution/design.json"))
+    assert after["counts"]["SCREENED_UNDER_ASSUMPTIONS"] == 10
+    assert all(p.read_bytes() == data for p, data in originals.items())
+
+
+def test_multiple_independent_conflicts_need_both_leaves(cell, tmp_path):
+    from sweepgauge import ConfigError, resolve
+
+    raw = yaml.safe_load((cell / "check.yaml").read_text())
+    raw["parts"] = [
+        dict(id=k, file=file, joint=dict(kind="fixed"))
+        for file, ids in [("base.step", "AB"), ("gate.step", "CD")]
+        for k in ids
+    ]
+    path = cell / "two.json"
+    path.write_text(json.dumps(raw))
+
+    def search(parts, dest):
+        return resolve(path, parts=parts, directions=[(0, 0, 1)], steps=2, step_mm=3, out=dest)
+
+    out = tmp_path / "one"
+    failed = search(["B"], out)
+    assert failed["exit_code"] == 3 and failed["selected"] is None and not (out / "solution").exists()
+    with pytest.raises(OutputError):
+        search(["B"], out)
+    with pytest.raises(ConfigError):
+        search(["Missing"], tmp_path / "bad")
+    ok = search(["B", "D"], tmp_path / "both")
+    assert ok["selected"]["moves_mm"] == {"B": (0, 0, 3), "D": (0, 0, 3)}
+    zero = resolve(
+        tmp_path / "both/solution/design.json",
+        parts=["B"],
+        directions=[(1, 0, 0)],
+        steps=1,
+        step_mm=1,
+        out=tmp_path / "already",
+    )
+    assert zero["selected"]["total_mm"] == 0 and len(zero["trials"]) == 1
+
+
+def test_threshold_and_new_collision(cell, tmp_path):
+    from sweepgauge import resolve
+
+    raw = yaml.safe_load((cell / "toleranced.yaml").read_text())
+    raw["parts"] = [
+        dict(id=k, file=f, joint=dict(kind="fixed"))
+        for k, f in [("A", "gate.step"), ("B", "gate.step"), ("C", "raised.step")]
+    ]
+    raw["tolerances"] = {k: dict(material_mm=0.25, mount_mm=0, index_deg=0) for k in "ABC"}
+    path = cell / "trap.json"
+    path.write_text(json.dumps(raw))
+    result = resolve(path, parts=["B"], directions=[(0, 0, 1)], steps=1, step_mm=4, out=tmp_path / "trap")
+    assert result["trials"][-1]["blocking"] == [dict(pair=["B", "C"], status="FAIL")]
+    raw["parts"].pop()
+    del raw["tolerances"]["C"]
+    path.write_text(json.dumps(raw))
+    border = resolve(path, parts=["B"], directions=[(0, 0, 1)], steps=1, step_mm=3, out=tmp_path / "edge")
+    assert border["trials"][-1]["status"] == "UNRESOLVED" and border["exit_code"] == 3

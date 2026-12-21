@@ -12,9 +12,12 @@ After installation, run these commands from an activated environment in a fresh 
 python -m sweepgauge example cell --out cell
 python -m sweepgauge assembly cell/check.yaml --out cell-risk
 python -m sweepgauge assembly cell/revised.yaml --out cell-revised
+python -m sweepgauge resolve cell/toleranced.yaml --part Gate --direction 0 0 1 --steps 5 --step-mm 1 --out resolved
 ```
 
 The first check deliberately exits 1. Open `cell-risk/report.html` and select Gate / Tool. At the midpoint a rotating arm, extending slide and translating gate bring two parts into 8 cubic millimetres of overlap. Both endpoints are clear. The raised gate revision screens all ten pairs under the stated assumptions. The [assembly guide](docs/assemblies.md) explains joint frames, multiple waypoints and interval bounds. Existing pair commands continue to use v1 files.
+
+The resolver searches permitted home-position changes. Compare the heatmaps in `resolved/before/report.html` and `resolved/solution/evidence/report.html`. A 3 mm lift clears the nominal collision but falls short of the tolerance target. The first screened lift on this grid is 4 mm. Review the [tolerance model and search limits](docs/assemblies.md#assembly-tolerances) before using your own inputs.
 
 ## Screen manufacturing variation and relocate a stop
 
@@ -47,7 +50,7 @@ Use a new Python 3.12 environment. The command and import are now both `sweepgau
 
 ## Try the release candidate
 
-This is the unpublished 0.1.0rc5 candidate under the [MIT license](LICENSE). Use the extracted source directory containing pyproject.toml. Installation needs package downloads or a populated cache. Use trusted files and a new output directory for each run.
+This is the unpublished 0.1.0rc6 candidate under the [MIT license](LICENSE). Use the extracted source directory containing pyproject.toml. Installation needs package downloads or a populated cache. Use trusted files and a new output directory for each run.
 
 ### Windows PowerShell
 
@@ -81,7 +84,7 @@ sweepgauge check examples-local/hinge/revised.yaml --out reports/hinge-revised
 
 Expect **exit 1** for the rotor. Open `reports/rotor/report.html` to see the collision. The revised hinge should exit 0. Check the doctor's self-test before trusting a run. A successful screen assumes rigid geometry, correct placements and a suitable numerical allowance. It cannot establish physical fit or safety.
 
-If you have the local wheel, replace the dot in the install command with the path to `sweepgauge-0.1.0rc5-py3-none-any.whl`. The native dependency still needs a compatible platform wheel. See [third-party components](THIRD_PARTY.md).
+If you have the local wheel, replace the dot in the install command with the path to `sweepgauge-0.1.0rc6-py3-none-any.whl`. The native dependency still needs a compatible platform wheel. See [third-party components](THIRD_PARTY.md).
 
 ## Interactive 3D review
 

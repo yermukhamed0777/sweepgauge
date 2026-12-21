@@ -88,6 +88,16 @@ def _parser() -> argparse.ArgumentParser:
             study.add_argument("--steps", type=int, required=True)
             study.add_argument("--out", required=True, help="new directory for the design and search record")
 
+    solver = sub.add_parser("resolve", help="search permitted leaf relocations across all assembly pairs")
+    solver.add_argument("config")
+    solver.add_argument("--part", action="append", required=True, help="permitted leaf ID, repeatable")
+    solver.add_argument(
+        "--direction", action="append", nargs=3, type=float, required=True, help="home-frame ray, repeatable"
+    )
+    solver.add_argument("--steps", type=int, required=True, help="total step budget across leaves")
+    solver.add_argument("--step-mm", type=float, required=True)
+    solver.add_argument("--out", required=True)
+    solver.add_argument("--json", action="store_true")
     assembly = sub.add_parser("assembly", help="check all pairs on a synchronized mechanism path")
     assembly.add_argument("config")
     assembly.add_argument("--out", required=True, help="new assembly report directory")
@@ -367,6 +377,22 @@ def _dispatch(args: argparse.Namespace) -> CommandOutcome:
                     f" | fixed shift {pick['shift_mm']} mm | margin {pick['remaining_margin_mm']:.9g} mm"
                 )
         return CommandOutcome(study["exit_code"], study, message)
+    if args.command == "resolve":
+        from .resolution import resolve
+
+        solution = resolve(
+            args.config,
+            parts=args.part,
+            directions=args.direction,
+            steps=args.steps,
+            step_mm=args.step_mm,
+            out=Path(args.out),
+        )
+        return CommandOutcome(
+            solution["exit_code"],
+            solution,
+            f"{solution['status']} | {len(solution['trials'])} trials | {args.out}/search.json",
+        )
     if args.command == "assembly":
         from .assembly import analyze_assembly
         from .mechanism import load_assembly
@@ -375,7 +401,7 @@ def _dispatch(args: argparse.Namespace) -> CommandOutcome:
         text = (
             f"{assembly_doc['status']} | {assembly_doc['pair_count']} pairs | "
             f"{assembly_doc['counts']['FAIL']} failing | {assembly_doc['counts']['UNRESOLVED']} unresolved"
-            f" | {args.out}/report.html"
+            f" | {assembly_doc['counts']['BUDGET_SHORTFALL']} shortfalls | {args.out}/report.html"
         )
         return CommandOutcome(assembly_doc["exit_code"], assembly_doc, text)
     if args.command == "compare":
@@ -419,6 +445,7 @@ def main(argv: list[str] | None = None) -> int:
             "tolerance",
             "optimize",
             "assembly",
+            "resolve",
             "check",
             "pose",
             "example",
@@ -442,6 +469,7 @@ def main(argv: list[str] | None = None) -> int:
             "tolerance",
             "optimize",
             "assembly",
+            "resolve",
         ):
             command = token
             break

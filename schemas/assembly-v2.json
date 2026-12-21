@@ -195,6 +195,37 @@
           "exclusiveMinimum": 0
         }
       }
+    },
+    "tolerances": {
+      "type": "object",
+      "minProperties": 2,
+      "maxProperties": 32,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "material_mm",
+          "mount_mm",
+          "index_deg"
+        ],
+        "properties": {
+          "material_mm": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "mount_mm": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "index_deg": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 180
+          }
+        }
+      }
     }
   }
 }

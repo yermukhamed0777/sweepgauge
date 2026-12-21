@@ -48,6 +48,27 @@ def main():
     revised = run(0, "SCREENED_UNDER_ASSUMPTIONS", "assembly", "cell/revised.yaml", "--out", "cell-clear")
     assert revised["counts"]["SCREENED_UNDER_ASSUMPTIONS"] == 10
     assert len(list(Path("cell-clear/pose").glob("*.step"))) == 5
+    resolution = run(
+        0,
+        "SCREENED_UNDER_ASSUMPTIONS",
+        "resolve",
+        "cell/toleranced.yaml",
+        "--part",
+        "Gate",
+        "--direction",
+        "0",
+        "0",
+        "1",
+        "--step-mm",
+        "1",
+        "--steps",
+        "4",
+        "--out",
+        "resolved",
+    )
+    assert resolution["selected"]["moves_mm"] == {"Gate": [0, 0, 4]}
+    assert resolution["trials"][3]["status"] == "BUDGET_SHORTFALL"
+    assert Path("resolved/solution/evidence/heatmap.csv").stat().st_size > 100
     assert "Assembly review" in Path("cell-clear/report.html").read_text(encoding="utf8")
     cfg = yaml.safe_load(Path("control/check.yaml").read_text())
     cfg["sampling"] = {"mode": "uniform", "intervals": 4, "max_evaluations": 8}

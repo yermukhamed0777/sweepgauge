@@ -31,11 +31,31 @@ def compose(a: Matrix4, b: Matrix4) -> Matrix4:
 
 
 @dataclass(frozen=True)
+class Tolerance:
+    material_mm: float = 0.0
+    mount_mm: float = 0.0
+    index_deg: float = 0.0
+
+
+def _tolerance(raw: Any, motion: MotionConfig | None) -> Tolerance:
+    keys = ("material_mm", "mount_mm", "index_deg")
+    if not isinstance(raw, dict) or set(raw) != set(keys):
+        raise ConfigError("Specify material_mm, mount_mm and index_deg for each part")
+    values = [float(_number(raw[k], k)) for k in keys]
+    if any(v < 0 or v > limit for v, limit in zip(values, (1e6, 1e6, 180), strict=True)):
+        raise ConfigError("Tolerance outside supported range")
+    if values[2] and (not motion or motion.kind != "revolute"):
+        raise ConfigError("Only revolute joints support indexing error")
+    return Tolerance(*values)
+
+
+@dataclass(frozen=True)
 class Link:
     part: PartRef
     parent: str | None
     motion: MotionConfig | None
     values: tuple[float, ...]
+    tolerance: Tolerance = Tolerance()
 
     def coordinate(self, t: float) -> float:
         if not self.values:
@@ -98,7 +118,9 @@ def load_assembly(path: str | Path) -> Assembly:
         raw = parse_document(p.read_text(encoding="utf8"))
     except (UnicodeError, RecursionError) as exc:
         raise ConfigError("Invalid assembly document") from exc
-    _check_keys(raw, {"schema_version", "name", "units", "parts", "checks", "sampling"}, "assembly")
+    _check_keys(
+        raw, {"schema_version", "name", "units", "parts", "checks", "sampling", "tolerances"}, "assembly"
+    )
     if _number(raw.get("schema_version"), "schema_version", integer=True) != 2 or raw.get("units") != "mm":
         raise ConfigError("Assembly manifests require schema_version 2 and units mm")
     name = raw.get("name")
@@ -114,6 +136,9 @@ def load_assembly(path: str | Path) -> Assembly:
     parts = raw.get("parts")
     if not isinstance(parts, list) or not 2 <= len(parts) <= 32:
         raise ConfigError("Provide 2 to 32 assembly parts")
+    bounds = raw.get("tolerances", {})
+    if not isinstance(bounds, dict) or ("tolerances" in raw and len(bounds) != len(parts)):
+        raise ConfigError("Supply tolerances for exactly the assembly parts")
     pending: dict[str, Link] = {}
     lengths = set()
     for item in parts:
@@ -135,7 +160,9 @@ def load_assembly(path: str | Path) -> Assembly:
             lengths.add(len(values))
         source, filename, digest = _resolve_part(item.get("file"), p.parent, ident)
         ref = PartRef(source, ident, filename, digest)
-        pending[ident] = Link(ref, parent, motion, values)
+        pending[ident] = Link(
+            ref, parent, motion, values, _tolerance(bounds.get(ident), motion) if bounds else Tolerance()
+        )
     if len(lengths) > 1:
         raise ConfigError("All moving joints must have the same number of waypoints")
     segments = next(iter(lengths), 2) - 1
