@@ -40,6 +40,9 @@ a{color:#09695f}footer{margin:20px 0;font-size:14px}
 <main><div class="bar"><h1 id="name"></h1><span id="status"></span></div><div id="summary"></div>
 <div class="grid"><section>
 <div class="bar"><h2>Mechanism</h2><div class="row"><button id="isolate" aria-pressed="false">Isolate pair</button><button id="reset">Reset view</button></div></div>
+<div id="surface" hidden>
+<div class="row"><button id="showField">Surface pose</button><select id="faceSide" aria-label="Surface visibility"><option value="">Both parts</option></select><a href="surface.csv">Surface CSV</a></div>
+<p id="scale"></p><p class="muted">Nominal gap at one projected point per patch. Red at zero, yellow at the tolerance target, blue at twice the target or above. Small features can be missed.</p></div>
 <div id="space"><canvas id="view" aria-label="Orbit by dragging. Scroll to zoom."></canvas><div id="legend"><b id="one"></b> &nbsp; / &nbsp; <b id="two"></b></div></div>
 <div class="controls"><button id="play">Play</button><input id="time" type="range" min="0" step="1" aria-label="Motion path">
 <output id="position"></output><button id="jump">Critical pose</button></div>

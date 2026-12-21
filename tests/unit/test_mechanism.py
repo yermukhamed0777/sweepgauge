@@ -198,3 +198,52 @@ def test_grid_rejects_invalid_search(ray, steps, mm):
 
     with pytest.raises(ConfigError):
         _grid(["A", "B"], [ray], steps, mm)
+
+
+def test_seeded_mount_draws_and_shared_frame(tmp_path):
+    import random
+
+    from sweepgauge.simulation import _draw
+
+    model = load(tmp_path, bounded())
+    a, e = _draw(model, random.Random(21))
+    assert (a, e) == _draw(model, random.Random(21))
+    assert e != _draw(model, random.Random(42))[1]
+    for k, v in e.items():
+        assert math.hypot(*v["mount_mm"]) <= 0.2
+        assert 0 <= v["material_mm"] <= 0.1
+        assert abs(v["index_deg"]) <= (60 if k == "Arm" else 0)
+    for t in (0, 0.4, 1, 2):
+        poses = a.transforms(t)
+        x, y, z = e["Tool"]["mount_mm"]
+        d = next(v.coordinate(t) for v in a.links if v.part.id == "Tool")
+        assert apply_matrix(poses["Tool"], (0, 0, 0)) == pytest.approx(
+            apply_matrix(poses["Arm"], (x + d, y, z))
+        )
+
+
+def test_wilson_reference():
+    from sweepgauge.simulation import _wilson
+
+    assert _wilson(0, 10) == pytest.approx((0, 0.2775328))
+    assert _wilson(10, 10) == pytest.approx((0.7224672, 1))
+    assert _wilson(50, 100) == pytest.approx((0.40383153, 0.59616847))
+
+
+@pytest.mark.parametrize(("samples", "seed"), [(0, 1), (1, -1), (True, 1), (10001, 1), (1, 2**63)])
+def test_invalid_study_limits(tmp_path, samples, seed):
+    from sweepgauge import simulate
+
+    with pytest.raises(ConfigError):
+        simulate(load(tmp_path, bounded()), samples=samples, seed=seed, out=tmp_path / "sim")
+
+
+def test_first_observed_window():
+    from sweepgauge.resolution import _continuous
+
+    history = []
+    for move in _continuous("X", (2, 0, 0), 8, 0.001, history):
+        x = move.get("X", (0, 0, 0))[0]
+        history.append({"margin_mm": 1 if 1.22 < x < 2.4 or x > 5 else None, "x": x})
+    assert 1.22 < min(r["x"] for r in history if r["margin_mm"]) <= 1.221
+    assert any(r["x"] == 8 for r in history)

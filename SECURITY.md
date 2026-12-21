@@ -4,7 +4,7 @@ The current candidate is experimental. There is no supported stable release.
 
 ## Reporting
 
-The intended maintainer is [@yermukhamed0777](https://github.com/yermukhamed0777). Once enabled on the official repository, use **Security > Advisories > Report a vulnerability**. If that button is unavailable, use an existing trusted private channel or request a private contact without including any technical details. Withhold exploit details from public issues. Include the affected version, impact and sanitized reproduction steps. Never attach proprietary geometry or secrets.
+The maintainer is [@yermukhamed0777](https://github.com/yermukhamed0777). Use [private vulnerability reporting](https://github.com/yermukhamed0777/sweepgauge/security/advisories/new). If that button is unavailable, use an existing trusted private channel or request a private contact without including any technical details. Withhold exploit details from public issues. Include the affected version, impact and sanitized reproduction steps. Never attach proprietary geometry or secrets.
 
 ## Local handling
 

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .analysis import STATUS_FAIL, STATUS_SCREENED, STATUS_UNRESOLVED, TOOL_VERSION, _reliable_failure
-from .errors import InputError, OutputError
+from .errors import ConfigError, InputError, OutputError
 from .geometry.occt import (
     OcctBackend,
     _enforce_precision_policy,
@@ -308,12 +308,22 @@ def _verify(assembly: Assembly) -> None:
             raise InputError("STEP content changed after loading the assembly")
 
 
-def analyze_assembly(model: Assembly, *, out: Path | None = None) -> dict[str, Any]:
+def analyze_assembly(
+    model: Assembly, *, out: Path | None = None, surface: tuple[str, str] | None = None, level: int = 3
+) -> dict[str, Any]:
     """Check every pair. An optional new folder receives the report and a representative STEP pose."""
     if out is not None:
         out = Path(out).absolute()
         if out.exists() or out.is_symlink():
             raise OutputError("Use a new assembly output directory")
+    if surface is not None and (
+        len(surface) != 2
+        or len(set(surface)) != 2
+        or not set(surface) <= {v.part.id for v in model.links}
+        or type(level) is not int
+        or not 0 <= level <= 5
+    ):
+        raise ConfigError("Supply two distinct assembly IDs and a surface level from 0 to 5")
     _verify(model)
     api = _occt()
     solids = {}
@@ -379,6 +389,18 @@ def analyze_assembly(model: Assembly, *, out: Path | None = None) -> dict[str, A
         "representative": {"pair": [selected["a"], selected["b"]], "t": t, "transforms": matrices},
         "pairs": pairs,
     }
+    if surface is not None:
+        from .surface import sample_surface
+
+        a, b = surface
+        pair = next(p for p in pairs if {p["a"], p["b"]} == {a, b})
+        at = pair["critical"]["t"]
+        poses = model.transforms(at)
+        fields = {
+            k: sample_surface(solids[k], _placed(api, solids[j], poses[j]), poses[k], level)
+            for k, j in ((a, b), (b, a))
+        }
+        doc["surface"] = dict(pair=surface, t=at, target_mm=pair["target_mm"], fields=fields)
     if out is not None:
         _write(model, doc, out, solids, api, matrices)
     return doc
@@ -451,6 +473,16 @@ def _write(
                             x["margin_mm"],
                         ]
                     )
+        if "surface" in doc:
+            layer = doc["surface"]
+            with (folder / "surface.csv").open("w", encoding="utf8", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow(["part", "patch", "t", "x_mm", "y_mm", "z_mm", "gap_mm", "target_mm"])
+                for part, field in layer["fields"].items():
+                    for i, sample in enumerate(field["samples"]):
+                        writer.writerow(
+                            [part, i, layer["t"], *sample["xyz_mm"], sample["gap_mm"], layer["target_mm"]]
+                        )
         (folder / "report.html").write_text(render(model, doc, solids), encoding="utf8")
         (folder / "result.json").write_text(json.dumps(sanitize(doc), allow_nan=False), encoding="utf8")
         if out.exists() or out.is_symlink():

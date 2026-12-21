@@ -29,6 +29,7 @@ docs/pilot.md
 docs/release-readiness.md
 docs/revisions.md
 docs/validation.md
+docs/studies.md
 pyproject.toml
 release-files.txt
 schemas/assembly-v2.json
@@ -71,6 +72,8 @@ src/sweepgauge/resources/viewer.css
 src/sweepgauge/resources/viewer.html
 src/sweepgauge/resources/viewer.js
 src/sweepgauge/sampling.py
+src/sweepgauge/simulation.py
+src/sweepgauge/surface.py
 src/sweepgauge/viewer.py
 tests/cli/test_cli.py
 tests/conftest.py

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0rc7 (source preview)
+
+- Map sampled STEP surface clearances at a pair's critical pose.
+- Run seeded Monte Carlo studies with shared per-build rigid errors and explicit unresolved counts.
+- Refine one leaf translation continuously along an authorized direction and replay the exported design.
+
 ## 0.1.0rc6 (private candidate)
 
 - Propagate material, mount and indexing bounds along assembly branches and distinguish nominal interference from tolerance shortfalls.

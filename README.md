@@ -1,8 +1,24 @@
 # SweepGauge
 
+[![Windows and Ubuntu CI](https://github.com/yermukhamed0777/sweepgauge/actions/workflows/ci.yml/badge.svg)](https://github.com/yermukhamed0777/sweepgauge/actions/workflows/ci.yml)
+[MIT license](LICENSE) · [Contribute](CONTRIBUTING.md) · [Report a problem](https://github.com/yermukhamed0777/sweepgauge/issues/new/choose) · [Security](SECURITY.md)
+
 **Which parts interfere as a mechanism moves?** Check every pair along a synchronized joint path, inspect the critical poses in 3D and export the placed assembly for CAD review. The command line runs locally on CPython 3.12 with Open CASCADE.
 
 ![Offline rocker comparison showing the original and revised stop](docs/images/rocker.png)
+
+## Start from source
+
+With CPython 3.12 in an activated virtual environment, run the following commands.
+
+```sh
+git clone https://github.com/yermukhamed0777/sweepgauge.git
+cd sweepgauge
+python -m pip install .
+python -m sweepgauge doctor --json
+```
+
+This experimental project welcomes [contributions](CONTRIBUTING.md), especially minimal STEP examples with known clearances from different CAD exporters. Use synthetic geometry you can share. Include expected values and units. See [surface maps, statistical studies and continuous adjustment](docs/studies.md) for a worked example.
 
 ## Review a multi-joint transfer cell
 
@@ -50,7 +66,7 @@ Use a new Python 3.12 environment. The command and import are now both `sweepgau
 
 ## Try the release candidate
 
-This is the unpublished 0.1.0rc6 candidate under the [MIT license](LICENSE). Use the extracted source directory containing pyproject.toml. Installation needs package downloads or a populated cache. Use trusted files and a new output directory for each run.
+This is the public 0.1.0rc7 source preview under the [MIT license](LICENSE). Use the extracted source directory containing pyproject.toml. Installation needs package downloads or a populated cache. Use trusted files and a new output directory for each run.
 
 ### Windows PowerShell
 
@@ -84,7 +100,7 @@ sweepgauge check examples-local/hinge/revised.yaml --out reports/hinge-revised
 
 Expect **exit 1** for the rotor. Open `reports/rotor/report.html` to see the collision. The revised hinge should exit 0. Check the doctor's self-test before trusting a run. A successful screen assumes rigid geometry, correct placements and a suitable numerical allowance. It cannot establish physical fit or safety.
 
-If you have the local wheel, replace the dot in the install command with the path to `sweepgauge-0.1.0rc6-py3-none-any.whl`. The native dependency still needs a compatible platform wheel. See [third-party components](THIRD_PARTY.md).
+If you have the local wheel, replace the dot in the install command with the path to `sweepgauge-0.1.0rc7-py3-none-any.whl`. The native dependency still needs a compatible platform wheel. See [third-party components](THIRD_PARTY.md).
 
 ## Interactive 3D review
 

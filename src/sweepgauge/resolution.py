@@ -6,6 +6,7 @@ import json
 import math
 import shutil
 import tempfile
+from collections.abc import Iterator
 from itertools import combinations, product
 from pathlib import Path
 from typing import Any
@@ -88,8 +89,68 @@ def _trial(model: Assembly, raw: dict[str, Any], folder: Path, moves: dict[str, 
     return candidate
 
 
+def _continuous(
+    part: str, ray: Vector, limit: float, precision: float, history: list[dict[str, Any]]
+) -> Iterator[dict[str, Vector]]:
+    """Scout the whole line before refining the first observed feasible transition."""
+    unit = _grid([part], [ray], 1, 1.0)[1][part]
+
+    def move(d: float) -> dict[str, Vector]:
+        return {part: (unit[0] * d, unit[1] * d, unit[2] * d)}
+
+    yield {}
+    if history[-1]["margin_mm"] is not None:
+        return
+    first = None
+    for i in range(1, 9):
+        yield move(limit * i / 8)
+        if history[-1]["margin_mm"] is not None and first is None:
+            first = i
+    if first is None:
+        return
+    lo, hi = limit * (first - 1) / 8, limit * first / 8
+    while hi - lo > precision:
+        mid = (lo + hi) / 2
+        yield move(mid)
+        if history[-1]["margin_mm"] is not None:
+            hi = mid
+        else:
+            lo = mid
+
+
+def refine(
+    config: str | Path, *, part: str, direction: Vector, max_mm: float, precision_mm: float, out: Path
+) -> dict[str, Any]:
+    """Find a locally screened transition along one authorized home translation."""
+    if (
+        isinstance(max_mm, bool)
+        or isinstance(precision_mm, bool)
+        or not 1e-6 <= precision_mm <= max_mm <= 1e6
+    ):
+        raise ConfigError("Require 0.000001 <= precision_mm <= max_mm <= 1000000")
+    return _search(
+        config, parts=[part], directions=[direction], steps=1, step_mm=max_mm, out=out, precision=precision_mm
+    )
+
+
 def resolve(
     config: str | Path, *, parts: list[str], directions: list[Vector], step_mm: float, steps: int, out: Path
+) -> dict[str, Any]:
+    """Minimize total shift over screened combinations on the declared finite grid."""
+    return _search(
+        config, parts=parts, directions=directions, step_mm=step_mm, steps=steps, out=out, precision=None
+    )
+
+
+def _search(
+    config: str | Path,
+    *,
+    parts: list[str],
+    directions: list[Vector],
+    step_mm: float,
+    steps: int,
+    out: Path,
+    precision: float | None,
 ) -> dict[str, Any]:
     """Minimize total shift over screened combinations on the declared finite grid."""
     out = Path(out).absolute()
@@ -112,13 +173,18 @@ def resolve(
         folder = Path(tmp) / "resolution"
         folder.mkdir()
         baseline = analyze_assembly(model, out=folder / "before")
-        history = []
+        history: list[dict[str, Any]] = []
         selected = None
         best = -math.inf
         cost_limit = math.inf
-        for moves in grid:
+        candidates = (
+            iter(grid)
+            if precision is None
+            else _continuous(parts[0], directions[0], step_mm, precision, history)
+        )
+        for moves in candidates:
             cost = math.fsum(math.hypot(*v) for v in moves.values())
-            if cost > cost_limit + 1e-9:
+            if precision is None and cost > cost_limit + 1e-9:
                 break
             with tempfile.TemporaryDirectory(dir=tmp) as stage:
                 trial = Path(stage) / "candidate"
@@ -139,7 +205,7 @@ def resolve(
                     margin_mm=margin,
                 )
                 history.append(row)
-                if margin is not None and margin > best:
+                if margin is not None and (margin > best if precision is None else cost < cost_limit):
                     best = margin
                     cost_limit = cost
                     selected = row
@@ -153,7 +219,7 @@ def resolve(
             raise InputError("Assembly changed during search")
         doc = dict(
             schema_version=2,
-            command="resolve",
+            command="resolve" if precision is None else "refine",
             status="SCREENED_UNDER_ASSUMPTIONS" if selected else "NO_SCREENED_DESIGN",
             exit_code=0 if selected else 3,
             baseline=baseline["status"],
@@ -167,6 +233,27 @@ def resolve(
             trials=history,
             selected=selected,
         )
+        if precision is not None:
+            for field in ("steps", "step_mm", "grid_size"):
+                doc.pop(field)
+            doc.update(
+                max_mm=step_mm,
+                precision_mm=precision,
+                method="Eight scouting intervals, local bisection",
+                bracket_mm=None
+                if selected is None
+                else [
+                    max(
+                        (
+                            r["total_mm"]
+                            for r in history
+                            if r["total_mm"] < cost_limit and r["margin_mm"] is None
+                        ),
+                        default=0.0,
+                    ),
+                    cost_limit,
+                ],
+            )
         (folder / "search.json").write_text(json.dumps(doc, allow_nan=False, indent=2), encoding="utf8")
         if out.exists() or out.is_symlink():
             raise OutputError("Resolution destination appeared during search")

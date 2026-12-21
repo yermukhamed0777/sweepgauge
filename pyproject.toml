@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sweepgauge"
-version = "0.1.0rc6"
+version = "0.1.0rc7"
 description = "Auditable STEP clearance screening for joint paths and multi-part mechanisms"
 readme = "PACKAGE.md"
 requires-python = ">=3.12,<3.13"

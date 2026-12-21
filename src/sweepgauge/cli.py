@@ -100,6 +100,24 @@ def _parser() -> argparse.ArgumentParser:
     solver.add_argument("--json", action="store_true")
     assembly = sub.add_parser("assembly", help="check all pairs on a synchronized mechanism path")
     assembly.add_argument("config")
+    assembly.add_argument(
+        "--surface", nargs=2, metavar=("A", "B"), help="map both surfaces at the pair critical pose"
+    )
+    assembly.add_argument("--level", type=int, default=3, help="surface subdivision depth 0..5")
+    study = sub.add_parser("simulate", help="seeded statistical assembly tolerance study")
+    study.add_argument("config")
+    study.add_argument("--samples", type=int, required=True)
+    study.add_argument("--seed", type=int, required=True)
+    study.add_argument("--out", required=True)
+    study.add_argument("--json", action="store_true")
+    refine = sub.add_parser("refine", help="continuously refine one leaf translation along a ray")
+    refine.add_argument("config")
+    refine.add_argument("--part", required=True)
+    refine.add_argument("--direction", nargs=3, type=float, required=True)
+    refine.add_argument("--max-mm", type=float, required=True)
+    refine.add_argument("--precision-mm", type=float, required=True)
+    refine.add_argument("--out", required=True)
+    refine.add_argument("--json", action="store_true")
     assembly.add_argument("--out", required=True, help="new assembly report directory")
     assembly.add_argument("--json", action="store_true")
 
@@ -377,6 +395,28 @@ def _dispatch(args: argparse.Namespace) -> CommandOutcome:
                     f" | fixed shift {pick['shift_mm']} mm | margin {pick['remaining_margin_mm']:.9g} mm"
                 )
         return CommandOutcome(study["exit_code"], study, message)
+    if args.command == "simulate":
+        from .mechanism import load_assembly
+        from .simulation import simulate
+
+        stats = simulate(load_assembly(args.config), samples=args.samples, seed=args.seed, out=Path(args.out))
+        return CommandOutcome(0, stats, f"Simulation only | {stats['counts']} | {args.out}/simulation.json")
+    if args.command == "refine":
+        from .resolution import refine
+
+        result_refine = refine(
+            args.config,
+            part=args.part,
+            direction=args.direction,
+            max_mm=args.max_mm,
+            precision_mm=args.precision_mm,
+            out=Path(args.out),
+        )
+        return CommandOutcome(
+            result_refine["exit_code"],
+            result_refine,
+            f"{result_refine['status']} | {result_refine['bracket_mm']} mm | {args.out}/search.json",
+        )
     if args.command == "resolve":
         from .resolution import resolve
 
@@ -397,7 +437,9 @@ def _dispatch(args: argparse.Namespace) -> CommandOutcome:
         from .assembly import analyze_assembly
         from .mechanism import load_assembly
 
-        assembly_doc = analyze_assembly(load_assembly(args.config), out=Path(args.out))
+        assembly_doc = analyze_assembly(
+            load_assembly(args.config), out=Path(args.out), surface=args.surface, level=args.level
+        )
         text = (
             f"{assembly_doc['status']} | {assembly_doc['pair_count']} pairs | "
             f"{assembly_doc['counts']['FAIL']} failing | {assembly_doc['counts']['UNRESOLVED']} unresolved"
@@ -446,6 +488,8 @@ def main(argv: list[str] | None = None) -> int:
             "optimize",
             "assembly",
             "resolve",
+            "refine",
+            "simulate",
             "check",
             "pose",
             "example",
@@ -470,6 +514,8 @@ def main(argv: list[str] | None = None) -> int:
             "optimize",
             "assembly",
             "resolve",
+            "refine",
+            "simulate",
         ):
             command = token
             break

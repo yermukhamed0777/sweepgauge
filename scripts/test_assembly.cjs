@@ -8,6 +8,24 @@ p.on("pageerror",e=>errors.push(e.message))
 p.on("request",r=>{if(/^https?:/.test(r.url()))errors.push(r.url())})
 await p.goto(url.pathToFileURL(path.resolve(html)).href)
 assert.deepEqual(errors,[])
+if(await p.locator("#surface").isVisible()){
+ for(const width of [375,768,1440]){
+  await p.setViewportSize({width,height:900})
+  assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),width)
+  assert.match(await p.locator("#scale").innerText(),/colors active/)
+  await p.selectOption("#faceSide","Gate")
+  const gate=await p.locator("#view").evaluate(c=>c.toDataURL())
+  await p.selectOption("#faceSide","Tool")
+  assert.notEqual(gate,await p.locator("#view").evaluate(c=>c.toDataURL()))
+  await p.locator("#time").press("Home")
+  assert.match(await p.locator("#scale").innerText(),/restore colors/)
+  await p.locator("#showField").press("Enter")
+  assert.match(await p.locator("#scale").innerText(),/colors active/)
+ }
+ assert.deepEqual(errors,[])
+ console.log(engine,"offline surface, visibility, pose, layouts passed")
+ return
+}
 for(const width of [375,768,1440]){
  await p.setViewportSize({width,height:900})
  assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),width)

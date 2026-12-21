@@ -56,6 +56,7 @@ class Link:
     motion: MotionConfig | None
     values: tuple[float, ...]
     tolerance: Tolerance = Tolerance()
+    mount: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
     def coordinate(self, t: float) -> float:
         if not self.values:
@@ -81,6 +82,11 @@ class Assembly:
         result: dict[str, Matrix4] = {}
         for link in self.links:
             parent = result[link.parent] if link.parent else IDENTITY
+            if any(link.mount):
+                x, y, z = link.mount
+                parent = compose(
+                    parent, ((1.0, 0.0, 0.0, x), (0.0, 1.0, 0.0, y), (0.0, 0.0, 1.0, z), IDENTITY[3])
+                )
             result[link.part.id] = (
                 compose(parent, pose_matrix(link.motion, link.coordinate(t))) if link.motion else parent
             )

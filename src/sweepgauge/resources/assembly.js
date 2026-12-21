@@ -36,8 +36,14 @@ function draw(){
  ctx.strokeStyle="#ffffff14";ctx.lineWidth=1;
  for(let i=0;i<w;i+=32){ctx.beginPath();ctx.moveTo(i,0);ctx.lineTo(i,h);ctx.stroke()}
  for(let i=0;i<h;i+=32){ctx.beginPath();ctx.moveTo(0,i);ctx.lineTo(w,i);ctx.stroke()}
+ const layer=data.surface;
+ const active=layer&&f.t===layer.t&&layer.pair.includes(selected.a)&&layer.pair.includes(selected.b);
+ if(layer){
+  $("scale").textContent=layer.pair.join(" / ")+" · t = "+layer.t+" · Target "+fmt(layer.target_mm)+" mm · "+(active?"Surface colors active":"Select Surface pose to restore colors");
+ }
  const faces=[];
- for(const [id,mesh] of Object.entries(meshes)){
+ for(const [id,mesh] of Object.entries(active?layer.fields:meshes)){
+  if(active&&$("faceSide").value&&id!==$("faceSide").value)continue;
   const key=id===selected.a?1:id===selected.b?2:0;
   if(isolated&&!key)continue;
   const vs=[],v=mesh.v,t=mesh.t,m=f.poses[id];
@@ -51,7 +57,13 @@ function draw(){
    const u=q.map((x,j)=>x-p[j]),v2=r.map((x,j)=>x-p[j]);
    const nx=u[1]*v2[2]-u[2]*v2[1],ny=u[2]*v2[0]-u[0]*v2[2],nz=u[0]*v2[1]-u[1]*v2[0];
    const l=Math.hypot(nx,ny,nz)||1,shade=.54+.45*Math.abs((.25*nx-.52*ny+.81*nz)/l);
-   const col=[[164,193,220],[103,242,215],[255,167,106]][key].map(n=>Math.round(n*shade));
+   const ramp=[[245,61,65],[255,219,95],[50,172,250]];
+   let base=[[164,193,220],[103,242,215],[255,167,106]][key];
+   if(active){
+    const k=Math.min(2,mesh.samples[i/3].gap_mm/layer.target_mm),j=k>=1?1:0;
+    base=ramp[j].map((n,h)=>n+(ramp[j+1][h]-n)*(k-j));
+   }
+   const col=base.map(n=>Math.round(n*(active?1:shade)));
    faces.push([p[2]+q[2]+r[2],p,q,r,"rgb("+col.join(",")+")"]);
   }
  }
@@ -120,6 +132,15 @@ function heat(){
  }
 }
 matrix();
+if(data.surface){
+ $("surface").hidden=false;
+ for(const k of data.surface.pair)el("option",$("faceSide"),k).value=k;
+ $("faceSide").onchange=draw;
+ $("showField").onclick=()=>{
+   selected=pairs.find(p=>data.surface.pair.includes(p.a)&&data.surface.pair.includes(p.b));
+   $("filter").value="";list();jump();
+ };
+}
 function list(){
  heat();
  const box=$("pairs");box.replaceChildren();
@@ -149,4 +170,4 @@ canvas.onpointerdown=ev=>canvas.setPointerCapture(ev.pointerId);
 canvas.onpointermove=ev=>{if(canvas.hasPointerCapture(ev.pointerId)){yaw+=ev.movementX*.01;pitch+=ev.movementY*.01;draw()}};
 canvas.onwheel=ev=>{ev.preventDefault();zoom=Math.min(12,Math.max(.25,zoom*Math.exp(-ev.deltaY*.001)));draw()};
 window.addEventListener("resize",draw);
-list();jump();
+if(data.surface)$("showField").click();else {list();jump()}

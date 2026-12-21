@@ -69,6 +69,52 @@ def main():
     assert resolution["selected"]["moves_mm"] == {"Gate": [0, 0, 4]}
     assert resolution["trials"][3]["status"] == "BUDGET_SHORTFALL"
     assert Path("resolved/solution/evidence/heatmap.csv").stat().st_size > 100
+    surface = run(
+        1,
+        "FAIL",
+        "assembly",
+        "cell/check.yaml",
+        "--surface",
+        "Gate",
+        "Tool",
+        "--level",
+        "1",
+        "--out",
+        "field",
+    )
+    assert len(surface["surface"]["fields"]["Gate"]["samples"]) == 48
+    study = run(
+        0,
+        "SIMULATION_COMPLETE",
+        "simulate",
+        "cell/toleranced.yaml",
+        "--samples",
+        "1",
+        "--seed",
+        "21",
+        "--out",
+        "mc",
+    )
+    assert study["counts"]["FAIL"] == 1
+    refined = run(
+        0,
+        "SCREENED_UNDER_ASSUMPTIONS",
+        "refine",
+        "cell/revised.yaml",
+        "--part",
+        "Gate",
+        "--direction",
+        "0",
+        "0",
+        "1",
+        "--max-mm",
+        "4",
+        "--precision-mm",
+        "0.01",
+        "--out",
+        "continuous",
+    )
+    assert refined["selected"]["total_mm"] == 0
     assert "Assembly review" in Path("cell-clear/report.html").read_text(encoding="utf8")
     cfg = yaml.safe_load(Path("control/check.yaml").read_text())
     cfg["sampling"] = {"mode": "uniform", "intervals": 4, "max_evaluations": 8}

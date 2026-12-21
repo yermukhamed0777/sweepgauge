@@ -196,3 +196,70 @@ def test_threshold_and_new_collision(cell, tmp_path):
     path.write_text(json.dumps(raw))
     border = resolve(path, parts=["B"], directions=[(0, 0, 1)], steps=1, step_mm=3, out=tmp_path / "edge")
     assert border["trials"][-1]["status"] == "UNRESOLVED" and border["exit_code"] == 3
+
+
+def test_surface_matches_analytic_boxes(cell, tmp_path):
+    from sweepgauge import ConfigError
+
+    model = load_assembly(cell / "toleranced.yaml")
+    folder = tmp_path / "map"
+    doc = analyze_assembly(model, surface=("Gate", "Tool"), level=2, out=folder)
+    field = doc["surface"]
+    assert field["t"] == 0.5
+    for k, lo, hi in [("Gate", (-1, 20, 6), (1, 24, 8)), ("Tool", (0, 20, 6), (4, 28, 8))]:
+        samples = field["fields"][k]["samples"]
+        assert len(samples) == 192
+        for pt in samples:
+            expected = math.hypot(
+                *(max(a - x, 0, x - b) for a, x, b in zip(lo, pt["xyz_mm"], hi, strict=True))
+            )
+            assert pt["gap_mm"] == pytest.approx(expected, abs=1e-7)
+    assert len((folder / "surface.csv").read_text().splitlines()) == 385
+    for pair in [("Gate", "Gate"), ("Arm", "Bad")]:
+        with pytest.raises(ConfigError):
+            analyze_assembly(model, surface=pair)
+
+
+def test_stochastic_material_reference(cell, tmp_path):
+    from sweepgauge import simulate
+
+    raw = yaml.safe_load((cell / "toleranced.yaml").read_text())
+    raw["parts"] = [
+        dict(id=k, file=f, joint=dict(kind="fixed")) for k, f in [("A", "gate.step"), ("B", "raised.step")]
+    ]
+    raw["tolerances"] = {k: dict(material_mm=1.5, mount_mm=0, index_deg=0) for k in "AB"}
+    raw["sampling"]["max_poses_per_pair"] = 3
+    path = cell / "half.json"
+    path.write_text(json.dumps(raw))
+    model = load_assembly(path)
+    doc = simulate(model, samples=64, seed=21, out=tmp_path / "sim")
+    for row in doc["trials"]:
+        total = sum(e["material_mm"] for e in row["errors"].values())
+        assert (row["status"] == "FAIL") == (total > 1.5)
+    assert 0.3 < doc["failure_fraction"] < 0.7
+    assert doc["pairs"][0]["counts"] == doc["counts"]
+    with pytest.raises(OutputError):
+        simulate(model, samples=1, seed=21, out=tmp_path / "sim")
+
+
+def test_continuous_translation_replay(cell, tmp_path):
+    from sweepgauge import ConfigError, refine
+
+    raw = yaml.safe_load((cell / "check.yaml").read_text())
+    raw["parts"] = [dict(id=k, file="gate.step", joint=dict(kind="fixed")) for k in "AB"]
+    path = cell / "lift.json"
+    path.write_text(json.dumps(raw))
+
+    def run(limit, dest):
+        return refine(path, part="B", direction=(0, 0, 2), max_mm=limit, precision_mm=0.001, out=dest)
+
+    out = tmp_path / "refined"
+    doc = run(4, out)
+    lo, hi = doc["bracket_mm"]
+    assert lo <= 2.500001 < hi and hi - lo <= 0.001
+    assert doc["selected"]["total_mm"] == hi
+    assert analyze_assembly(load_assembly(out / "solution/design.json"))["exit_code"] == 0
+    fail = run(2, tmp_path / "short")
+    assert fail["exit_code"] == 3 and fail["bracket_mm"] is None
+    with pytest.raises(ConfigError):
+        run(float("nan"), tmp_path / "invalid")

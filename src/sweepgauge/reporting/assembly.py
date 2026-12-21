@@ -50,5 +50,6 @@ def render(model: Assembly, doc: dict[str, Any], solids: dict[str, Any]) -> str:
     except (InputError, RuntimeError, ValueError):
         # Preserve the engineering evidence even if display triangulation is unavailable.
         scene["meshes"] = {}
+    scene["surface"] = doc.get("surface")
     payload = json.dumps(scene, allow_nan=False, separators=(",", ":")).replace("<", "\\u003c")
     return html.replace("@HASH@", digest).replace("@JS@", script).replace("@DATA@", payload)

@@ -1,6 +1,6 @@
 # Release procedure
 
-The 0.1.0rc6 candidate is for private review. No deployment or publishing workflow is included.
+The 0.1.0rc7 source candidate is public for testing. No deployment or publishing workflow is included.
 
 ## Rebuild from the reviewed repository
 
@@ -8,8 +8,8 @@ Follow [the contributor guide](../CONTRIBUTING.md) first. Use an activated Pytho
 
 ```sh
 python scripts/release.py stage releases/review
-python -m zipfile -e releases/review/sweepgauge-0.1.0rc6.zip build/review
-cd build/review/sweepgauge-0.1.0rc6
+python -m zipfile -e releases/review/sweepgauge-0.1.0rc7.zip build/review
+cd build/review/sweepgauge-0.1.0rc7
 python -m build
 python scripts/release.py audit dist
 python -m twine check --strict dist/*
@@ -27,4 +27,4 @@ The source ZIP contains only paths listed in `release-files.txt`. Review that fi
 
 ## Before public distribution
 
-Recheck the sweepgauge project name and confirm rights to fixtures and contributor attribution. The repository yermukhamed0777/sweepgauge is private. Its metadata links require access. Enable GitHub private vulnerability reporting and confirm that the reporting button is visible to a non-maintainer. Obtain owner approval before any public action. Review hosted Windows and Linux jobs for the exact candidate commit. Keep physical validation and user trials explicitly pending until real observations exist.
+Recheck the sweepgauge project name and confirm rights to fixtures and contributor attribution. The MIT source repository is public. Keep private vulnerability reporting enabled. Obtain owner approval before tagging or distributing a release. Review hosted Windows and Linux jobs for the exact candidate commit. Keep physical validation and user trials explicitly pending until real observations exist.
