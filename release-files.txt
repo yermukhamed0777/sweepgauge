@@ -35,6 +35,7 @@ release-files.txt
 schemas/assembly-v2.json
 schemas/config-v1.json
 schemas/result-v1.json
+scripts/realworld_gate.py
 scripts/release.py
 scripts/test_assembly.cjs
 scripts/test_k14_form.cjs
