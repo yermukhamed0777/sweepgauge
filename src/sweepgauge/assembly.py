@@ -35,6 +35,8 @@ from .model import (
 )
 from .motion import Matrix4, apply_matrix
 
+_PART_CACHE: dict[int, tuple[Assembly, Any, dict[str, Any], dict[str, ImportMetadata], list[dict[str, Any]]]] = {}
+
 
 def _branches(links: dict[str, Link], a: str, b: str) -> dict[str, list[Link]]:
     """Cancel common rigid ancestors before bounding relative displacement."""
@@ -189,33 +191,71 @@ def _pair(
         else (STATUS_SCREENED if all(x["state"] == STATUS_SCREENED for x in leaves) else STATUS_UNRESOLVED)
     )
 
-    def record(m: Measurement) -> dict[str, Any]:
-        return {
-            "t": m.q,
-            "gap_mm": m.gap_for_policy_mm if m.query_ok and m.trust_distance else None,
-            "volume_mm3": m.common_volume_mm3,
-            "geometry": m.geometry_state,
-            "threshold": m.threshold_state,
-            "trusted": m.trust_distance and m.query_ok,
-            "volume_unresolved": m.volume_unresolved,
-            "error": m.error_code,
-            "flags": list(m.quality_flags),
-        }
-
     return {
         "a": a,
         "b": b,
         "status": status,
-        "critical": record(critical),
+        "critical": _record(critical),
         "witness_mm": critical.normalized()["witness"],
         "precision": precision,
         "evaluations": len(ordered),
-        "samples": [record(m) for m in ordered],
+        "samples": [_record(m) for m in ordered],
         "intervals": sorted(leaves, key=lambda x: x["lo"]),
     }
 
 
 SHORT = "BUDGET_SHORTFALL"
+
+
+def _prepare(model: Assembly) -> tuple[Any, dict[str, Any], dict[str, ImportMetadata], list[dict[str, Any]]]:
+    """Load the fixed parts once so matched-pose evaluation stays cheap."""
+    cached = _PART_CACHE.get(id(model))
+    if cached is not None and cached[0] is model:
+        return cached[1:]
+    api = _occt()
+    solids: dict[str, Any] = {}
+    meta: dict[str, ImportMetadata] = {}
+    links: list[dict[str, Any]] = []
+    for link in model.links:
+        key = link.part.id
+        solids[key], meta[key] = _load_part(link.part, api)
+        links.append(
+            {
+                "id": key,
+                "parent": link.parent,
+                "kind": link.motion.kind if link.motion else "fixed",
+                "axis": link.motion.axis if link.motion else None,
+                "origin_mm": link.motion.origin_mm if link.motion else None,
+                "unit": link.motion.coordinate_unit if link.motion else None,
+                "values": link.values,
+                "sha256": link.part.digest,
+                "tolerance": asdict(link.tolerance),
+                "aabb_mm": meta[key].aabb_mm,
+            }
+        )
+    _PART_CACHE[id(model)] = (model, api, solids, meta, links)
+    return api, solids, meta, links
+
+
+def pair_at(model: Assembly, a: str, b: str, t: float) -> dict[str, Any]:
+    """Measure one pair at an arbitrary waypoint index without re-running the sweep."""
+    _verify(model)
+    if a == b or a not in {link.part.id for link in model.links} or b not in {link.part.id for link in model.links}:
+        raise ConfigError("pair_at requires two distinct existing part IDs", location=f"{a}/{b}")
+    api, solids, meta, _links = _prepare(model)
+    precision = _enforce_precision_policy(meta[a], meta[b], model.checks.numerical_allowance_mm)
+    poses = model.transforms(t)
+    raw = OcctBackend.query(
+        api,
+        lambda: _placed(api, solids[a], poses[a]),
+        _placed(api, solids[b], poses[b]),
+        t,
+        f"q{int(round(t * 1000)):06d}",
+        poses[a],
+        min(meta[a].volume_mm3, meta[b].volume_mm3),
+    )
+    measurement = classify_measurement(raw, model.checks)
+    return {"t": t, **_record(measurement), "precision": precision}
 
 
 def _stack(branch: list[Link], tip: Link, meta: ImportMetadata) -> list[dict[str, Any]]:
@@ -255,6 +295,21 @@ def _stack(branch: list[Link], tip: Link, meta: ImportMetadata) -> list[dict[str
                 )
             )
     return terms
+
+
+def _record(m: Measurement) -> dict[str, Any]:
+    """Flatten one measurement into the stable record shape used by the CLI."""
+    return {
+        "t": m.q,
+        "gap_mm": m.gap_for_policy_mm if m.query_ok and m.trust_distance else None,
+        "volume_mm3": m.common_volume_mm3,
+        "geometry": m.geometry_state,
+        "threshold": m.threshold_state,
+        "trusted": m.trust_distance and m.query_ok,
+        "volume_unresolved": m.volume_unresolved,
+        "error": m.error_code,
+        "flags": list(m.quality_flags),
+    }
 
 
 def _assess(

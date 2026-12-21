@@ -121,6 +121,16 @@ def _parser() -> argparse.ArgumentParser:
     assembly.add_argument("--out", required=True, help="new assembly report directory")
     assembly.add_argument("--json", action="store_true")
 
+    ac = sub.add_parser(
+        "assembly-compare",
+        help="compare two mechanism assemblies at matched poses and fail on regressions",
+    )
+    ac.add_argument("baseline", help="toleranced baseline assembly YAML")
+    ac.add_argument("candidate", help="toleranced candidate assembly YAML")
+    ac.add_argument("--out", required=True, help="new report directory for JSON, CSV, Markdown and HTML")
+    ac.add_argument("--reserve-mm", type=float, default=0.0, help="extra clearance margin required above the required gap")
+    ac.add_argument("--allow-incomparable", action="store_true", help="compare even when checks, sampling or tolerances differ")
+
     pair = sub.add_parser("compare", help="gate a revision and measure both designs at critical poses")
     pair.add_argument("baseline")
     pair.add_argument("candidate")
@@ -451,6 +461,18 @@ def _dispatch(args: argparse.Namespace) -> CommandOutcome:
 
         doc = compare(load_config(args.baseline), load_config(args.candidate), reserve_mm=args.reserve_mm)
         return CommandOutcome(doc["exit_code"], doc, markdown(doc))
+    if args.command == "assembly-compare":
+        from .revision import compare_assemblies
+
+        out = _prepare_output(args.out, [Path(args.baseline), Path(args.candidate)])
+        doc, text, code = compare_assemblies(
+            args.baseline,
+            args.candidate,
+            out=out,
+            reserve_mm=args.reserve_mm,
+            allow_incomparable=args.allow_incomparable,
+        )
+        return CommandOutcome(code, doc, text)
     if args.command == "view":
         from .viewer import write_viewer
 
@@ -484,6 +506,7 @@ def main(argv: list[str] | None = None) -> int:
         if args_list and args_list[0] in (
             "view",
             "compare",
+            "assembly-compare",
             "tolerance",
             "optimize",
             "assembly",
@@ -510,6 +533,7 @@ def main(argv: list[str] | None = None) -> int:
             "pose",
             "view",
             "compare",
+            "assembly-compare",
             "tolerance",
             "optimize",
             "assembly",
