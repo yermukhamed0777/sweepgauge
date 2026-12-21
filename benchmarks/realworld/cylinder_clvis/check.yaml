@@ -1,0 +1,24 @@
+schema_version: 2
+name: RodEndClevis
+units: mm
+parts:
+  - id: CylinderBody
+    file: CylinderBody.step
+    joint: {kind: fixed}
+  - id: RodClevis
+    parent: CylinderBody
+    file: RodClevis.step
+    joint: {kind: prismatic, axis: [1, 0, 0], values_mm: [0, 145]}
+  - id: Bracket
+    parent: CylinderBody
+    file: Bracket.step
+    joint: {kind: fixed}
+# 12 levels: the 0.15 mm clearance must survive the conservative
+# AABB bound on the final interval (depth 10 leaves a 0.08 mm lower
+# bound, below the 0.10 mm required gap).
+sampling: {max_depth: 12, max_poses_per_pair: 1025}
+checks:
+  required_gap_mm: 0.1
+  numerical_allowance_mm: 0.000001
+  contact_band_mm: 0.000001
+  volume_tolerance_mm3: 0.000000001

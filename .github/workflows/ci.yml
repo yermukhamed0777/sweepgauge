@@ -56,6 +56,12 @@ jobs:
         run: python -m sweepgauge doctor --json
       - name: Native and CLI suites
         run: python -m pytest tests/integration tests/cli tests/regression -q
+      # Regression guard: the fixed design must screen with a positive certified
+      # margin, and the original must still fail with a real overlap.  The fixed
+      # design's minimum margin is 0.008338 mm, so the CI floor is 0.002 mm;
+      # a 0.01 mm floor would reject the valid fixed design.
+      - name: Real-world clevis benchmark (fixed passes, original fails)
+        run: python scripts/realworld_gate.py
 
   packaging:
     name: static checks and build
