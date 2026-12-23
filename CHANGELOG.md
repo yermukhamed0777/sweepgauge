@@ -7,7 +7,6 @@
 - Ship `sweepgauge example shutter` in the installed package. Generate four STEP solids and two thermal studies in a new folder without a source checkout.
 - Exercise freshly installed wheels and source archives outside the repository. Check offline reports, the measurement form and interactive viewers in Chromium and WebKit on Ubuntu CI.
 - Add [K14 evaluation](benchmarks/k14/README.md) with nominal and reconstructed contact predictions, residuals, repeatability and propagated uncertainty. Physical readings remain pending.
-- Keep the K14 unit examples strictly synthetic and confined to test temporary directories. No benchtop readings were generated or inferred.
 - Add a self-contained `thermal.html` dashboard with selectable SVG points, per-temperature verdicts and allowances, material windows, warnings and signed radial interference for eligible parallel cylinders. Solid-distance and classification semantics stay unchanged.
 - Add `materials list` with category filtering and `materials show` with engineering notes. Both support `--json` without loading the native CAD kernel.
 - Add a reusable [GitHub Action](action.yml), an offline [CAD and CI guide](docs/integrations.md) and audited release automation for manual TestPyPI and tagged PyPI Trusted Publishing. Publication requires maintainer configuration and authorization.

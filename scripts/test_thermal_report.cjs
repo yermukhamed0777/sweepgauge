@@ -49,7 +49,12 @@ async function check(page, study, directory) {
     }
     await points.first().locator('.dot').hover();
     assert.equal(await page.locator('#temperature').innerText(), '20 °C');
+    // Keyboard focus scrolls the rows into view. Park the pointer in the page
+    // margin so WebKit cannot hover a different row as it passes under the cursor.
+    await page.mouse.move(1, 1);
     await rows.nth(1).locator('button').press('Enter');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
+    assert.equal(await rows.nth(1).locator('button').getAttribute('aria-pressed'), 'true');
     assert.equal(await page.locator('#temperature').innerText(), '95 °C');
     for (const [i,temp] of [20,95,170].entries()) {
       const point = points.nth(i);
