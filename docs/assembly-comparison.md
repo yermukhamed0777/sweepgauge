@@ -8,6 +8,10 @@ python -m sweepgauge assembly-compare benchmarks/realworld/cylinder_clvis/check.
 
 Use a new output directory. Open `report.html` and follow the links to the individual baseline and candidate 3D reviews. These show their own representative poses. `pairs.csv` lists each unordered pair once. `matched.csv` gives measurements from both revisions at each distinct critical coordinate from either side. `summary.md` is suitable for a private CI log. `comparison.json` includes the STEP digests, statuses, reserve checks and matched pose records. Reports include potentially sensitive geometry. Run the native parser only on trusted files.
 
+`--tight-bounds` enables exact polyhedral vertices and [curved reach enclosures](mathematics.md) with an AABB fallback in both sweeps. It is off by default and does not alter matched-pose measurements. Python callers can pass `compare_assemblies(..., tight_bounds=True)`.
+
+`--jobs` (1 to 64, default 1) checks pairs of each revision in spawned worker processes when set above 1. `--jobs 1` runs in-process unless `--timeout-s` is supplied, which forces a spawned worker per revision so timeouts remain killable. `--timeout-s` bounds the parent wait per worker result; a broken or timed-out worker fails closed with `WORKER_FAILED` or `WORKER_TIMEOUT`. Matched-pose measurements run in the parent after both revision sweeps.
+
 ```python
 from pathlib import Path
 from sweepgauge import compare_assemblies

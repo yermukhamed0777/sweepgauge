@@ -27,6 +27,7 @@ class ImportMetadata:
     max_topology_tolerance_mm: float | None = None
     step_uncertainty_mm: float | None = None
     tolerance_method: str = ""
+    bound_method: str = "aabb_corner"
 
 
 @dataclass(frozen=True)
@@ -48,12 +49,12 @@ class GeometryBackend(Protocol):
 
 
 class AssemblyLoader(Protocol):
-    """Future boundary for XDE assemblies. Not implemented in v1.
+    """Reserved seam for loaders returning prepared geometry and part IDs.
 
-    Version 1 deliberately accepts two separate single-solid STEP files in a
-    common world frame. Implementations must resolve assembly labels and joint
-    transforms explicitly once; this protocol only reserves the seam so the
-    planner and reporting layers do not need to change later.
+    Version 1 accepts two single-solid STEP files in a common world frame.
+    XDE multi-solid import lives in ``geometry.xde``: it bakes placements into
+    separate single-solid files and writes a fixed-joint v2 manifest instead of
+    feeding native assembly objects into the planner.
     """
 
     def load(self, path: Path) -> tuple[PreparedGeometry, tuple[str, ...]]: ...

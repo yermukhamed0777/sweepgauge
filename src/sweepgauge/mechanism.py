@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, cast
 
 from .config import (
     ID_RE,
     MAX_CONFIG_BYTES,
+    MAX_COORDINATE_MM,
     _check_keys,
     _number,
     _resolve_part,
@@ -18,6 +19,13 @@ from .config import (
     parse_document,
 )
 from .errors import ConfigError
+from .materials import (
+    MaterialSpec,
+    ThermalEnvironment,
+    parse_material_catalogue,
+    parse_thermal_environment,
+    resolve_material,
+)
 from .model import ChecksConfig, MotionConfig, PartRef
 from .motion import Matrix4, normalize_axis, pose_matrix
 
@@ -57,6 +65,8 @@ class Link:
     values: tuple[float, ...]
     tolerance: Tolerance = Tolerance()
     mount: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    material: MaterialSpec | None = None
+    thermal_anchor_mm: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
     def coordinate(self, t: float) -> float:
         if not self.values:
@@ -74,8 +84,32 @@ class Assembly:
     checks: ChecksConfig
     max_depth: int
     max_poses: int
+    thermal: ThermalEnvironment | None = None
 
-    def transforms(self, t: float) -> dict[str, Matrix4]:
+    def thermal_joint_origins(self, scales: dict[str, float]) -> dict[str, tuple[float, float, float]]:
+        """Joint mount origins dilated with the parent part about its thermal anchor.
+
+        ``o_j(T) = p_0 + s_parent(T) * (o_j - p_0)`` where ``p_0`` is the parent
+        link's ``thermal_anchor_mm`` in the common zero-pose frame.
+        """
+        result: dict[str, tuple[float, float, float]] = {}
+        anchors = {link.part.id: link.thermal_anchor_mm for link in self.links}
+        for link in self.links:
+            if link.motion is None or link.motion.kind != "revolute" or link.parent is None:
+                continue
+            parent_id = link.parent
+            anchor = anchors[parent_id]
+            scale = scales.get(parent_id, 1.0)
+            o = link.motion.origin_mm
+            result[link.part.id] = tuple(anchor[i] + scale * (o[i] - anchor[i]) for i in range(3))  # type: ignore[assignment]
+        return result
+
+    def transforms(
+        self,
+        t: float,
+        *,
+        joint_origins: dict[str, tuple[float, float, float]] | None = None,
+    ) -> dict[str, Matrix4]:
         """t is a continuous waypoint index. Integer values are authored poses."""
         if not 0 <= t <= self.segments:
             raise ConfigError("Waypoint coordinate outside the assembly path")
@@ -87,8 +121,11 @@ class Assembly:
                 parent = compose(
                     parent, ((1.0, 0.0, 0.0, x), (0.0, 1.0, 0.0, y), (0.0, 0.0, 1.0, z), IDENTITY[3])
                 )
+            motion = link.motion
+            if motion is not None and joint_origins is not None and link.part.id in joint_origins:
+                motion = replace(motion, origin_mm=joint_origins[link.part.id])
             result[link.part.id] = (
-                compose(parent, pose_matrix(link.motion, link.coordinate(t))) if link.motion else parent
+                compose(parent, pose_matrix(motion, link.coordinate(t))) if motion else parent
             )
         return result
 
@@ -125,14 +162,28 @@ def load_assembly(path: str | Path) -> Assembly:
     except (UnicodeError, RecursionError) as exc:
         raise ConfigError("Invalid assembly document") from exc
     _check_keys(
-        raw, {"schema_version", "name", "units", "parts", "checks", "sampling", "tolerances"}, "assembly"
+        raw,
+        {
+            "schema_version",
+            "name",
+            "units",
+            "parts",
+            "checks",
+            "sampling",
+            "tolerances",
+            "materials",
+            "thermal",
+        },
+        "assembly",
     )
     if _number(raw.get("schema_version"), "schema_version", integer=True) != 2 or raw.get("units") != "mm":
         raise ConfigError("Assembly manifests require schema_version 2 and units mm")
     name = raw.get("name")
     if not isinstance(name, str) or not ID_RE.fullmatch(name):
         raise ConfigError("Use an identifier for the assembly name")
-    checks = parse_checks(raw.get("checks"))
+    checks = parse_checks(raw.get("checks"), allow_clearance_alias=True)
+    catalogue = parse_material_catalogue(raw["materials"]) if "materials" in raw else {}
+    thermal = parse_thermal_environment(raw["thermal"]) if "thermal" in raw else None
     sampling = raw.get("sampling")
     if not isinstance(sampling, dict):
         raise ConfigError("Missing assembly sampling limits")
@@ -150,7 +201,7 @@ def load_assembly(path: str | Path) -> Assembly:
     for item in parts:
         if not isinstance(item, dict):
             raise ConfigError("Each part must be a mapping")
-        _check_keys(item, {"id", "parent", "file", "joint"}, "part")
+        _check_keys(item, {"id", "parent", "file", "joint", "material", "thermal_anchor_mm"}, "part")
         ident = item.get("id")
         if (
             not isinstance(ident, str)
@@ -164,10 +215,32 @@ def load_assembly(path: str | Path) -> Assembly:
         motion, values = _joint(item.get("joint"))
         if values:
             lengths.add(len(values))
+        material = None
+        if "material" in item:
+            material = resolve_material(
+                item.get("material"),
+                catalogue,
+                fallback_key=f"{ident}_inline",
+                location=f"parts.{ident}.material",
+            )
+        anchor = (0.0, 0.0, 0.0)
+        if "thermal_anchor_mm" in item:
+            anchor = _vector(item.get("thermal_anchor_mm"), f"parts.{ident}.thermal_anchor_mm")
+            if any(abs(c) > MAX_COORDINATE_MM for c in anchor):
+                raise ConfigError(
+                    "thermal_anchor_mm exceeds the supported coordinate magnitude",
+                    location=f"parts.{ident}.thermal_anchor_mm",
+                )
         source, filename, digest = _resolve_part(item.get("file"), p.parent, ident)
         ref = PartRef(source, ident, filename, digest)
         pending[ident] = Link(
-            ref, parent, motion, values, _tolerance(bounds.get(ident), motion) if bounds else Tolerance()
+            ref,
+            parent,
+            motion,
+            values,
+            _tolerance(bounds.get(ident), motion) if bounds else Tolerance(),
+            material=material,
+            thermal_anchor_mm=anchor,
         )
     if len(lengths) > 1:
         raise ConfigError("All moving joints must have the same number of waypoints")
@@ -175,6 +248,13 @@ def load_assembly(path: str | Path) -> Assembly:
     count = len(parts) * (len(parts) - 1) // 2
     if not 0 <= depth <= 16 or not 2 * segments + 1 <= budget <= 4097 or budget * count > 100000:
         raise ConfigError("Use depth 0..16, 2*segments+1..4097 poses per pair and at most 100000 total")
+    if thermal is not None:
+        missing = [link.part.id for link in pending.values() if link.material is None]
+        if missing:
+            raise ConfigError(
+                "thermal analysis requires a material for every part; missing: " + ", ".join(sorted(missing)),
+                location="parts",
+            )
     ordered: dict[str, Link] = {}
     while pending:
         ready = [k for k, v in pending.items() if v.parent is None or v.parent in ordered]
@@ -182,4 +262,4 @@ def load_assembly(path: str | Path) -> Assembly:
             raise ConfigError("Unknown parent or cycle in assembly")
         for k in ready:
             ordered[k] = pending.pop(k)
-    return Assembly(name, tuple(ordered.values()), segments, checks, depth, budget)
+    return Assembly(name, tuple(ordered.values()), segments, checks, depth, budget, thermal)

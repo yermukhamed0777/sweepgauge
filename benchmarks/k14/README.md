@@ -40,10 +40,23 @@ Open Record-K14.html in a browser. It is offline, does not transmit data and doe
 
 ## Optional local analysis after recording
 
-The project has a separate bench.py script alongside this guide. It needs the SweepGauge 0.1.0rc7 package and CPython 3.12. No PDF generation dependency is needed for measurements. From the SweepGauge project root in PowerShell, substitute the actual location of the exported file if necessary.
+Use CPython 3.12 with SweepGauge 0.2.0 installed. From the source root, run the following command in the activated environment. Substitute the location of the exported file and choose an unused output directory.
 
 ```powershell
-& .\.venv\Scripts\python.exe benchmarks/k14/bench.py assess --readings "$HOME\Downloads\K14-readings.json" --out reports/K14-session-01
+python benchmarks/k14/bench.py evaluate --readings "$HOME\Downloads\K14-readings.json" --out reports/K14-session-01
 ```
 
-Choose an unused output directory each time. Read summary.txt and results.json. A discrepancy calls for inspection of the original setup. Agreement is specific to this specimen, these placements and the allowances you supplied. A control marked uncertain is inconclusive. No software can verify that a typed observation came from physical equipment.
+Open `validation.md` for separate CCW, CW and travel comparisons. `validation.json` contains all 18 readings and three control results, the input hash, nominal CAD predictions, reconstructed STEP checks and per-setup residuals. Keep the copied `readings.json` private. The older `assess` command still writes `summary.txt` and `results.json`.
+
+Residuals are observed minus predicted. The nominal reference uses the design dimensions. For each placement the script rebuilds the solids from the entered dimensions, reimports them, and extrapolates two separated OCCT gap measurements to zero. It checks the contact estimate against the analytic strip/cylinder solution to within 0.0001° or 0.0001 mm. The 0.01 mm search threshold only locates the probes. Repeatability is the absolute difference between two trials at the same placement.
+
+The agreement test uses the as-built analytic interval. For travel the half-width is `2.5 × u + play + slide_error`. For rotation the bounds include edge and radius errors, center displacement up to `√2 × u + play`, and the angle readout allowance. These are worst-case allowances. They do not establish statistical confidence or safe travel.
+
+| Exit | Meaning |
+|---|---|
+| 0 | All contacts within the propagated bounds and all controls clear. |
+| 1 | A contact outside bounds or a control collision. Review the named setup and keep the original readings. |
+| 2 | Input or processing error, including any calibration bar outside 99.5–100.5 mm. |
+| 3 | An uncertain control with no other discrepancy. Repeat the control. |
+
+Software cannot authenticate the origin of observations. Physical validation remains pending.

@@ -271,8 +271,19 @@ def verify(d, root, full=False):
             before, after = gap(outside), gap(inside)
             if before <= 0.01 or after > 1e-6 or abs((a + b) / 2 - center) > 0.025:
                 raise ValueError(f"Analytic and STEP contact positions disagree for {key}")
+            # Extrapolate two separated OCCT probes to zero gap. The 0.01 mm bracket
+            # is a numerical aid, not the predicted contact or an uncertainty bound.
+            q0 = a - sign * 0.025
+            g0, g1 = gap(q0), gap(a)
+            if not g0 > g1 > 0:
+                raise ValueError(f"Non-decreasing approach gap for {key}")
+            estimate = a + (a - q0) * g1 / (g0 - g1)
+            if abs(estimate - center) > 0.0001:
+                raise ValueError(f"OCCT contact estimate disagrees with analytic contact for {key}")
             out["contact"][key] = dict(
                 expected=center,
+                occt_contact=estimate,
+                occt_probes_q_gap_mm=[[q0, g0], [a, g1]],
                 low=lo,
                 high=hi,
                 step_001_gap_bracket=[a, b],
@@ -317,6 +328,95 @@ def assess(record, root):
     return dict(verdict=verdict, summary=summary, setups=rows)
 
 
+def evaluate(record, root):
+    """Compare both references; keep the protocol's analytic uncertainty gate."""
+    doc = assess(record, root)
+    doc["nominal"] = verify(nominal(), root / "nominal")
+    doc["calibration_mm"] = {k: v for k, v in record["dimensions"].items() if k.startswith("scale")}
+    diagnostics = []
+    for i, row in enumerate(doc["setups"], 1):
+        if row["observed_control"] != "clear":
+            diagnostics.append(
+                f"Setup {i}: control {row['observed_control']}. Check station B and pivot play."
+            )
+        for key, case in row["contact"].items():
+            case["nominal"] = doc["nominal"]["contact"][key]["expected"]
+            for model in ("nominal", "occt_contact"):
+                case[model + "_residual"] = [x - case[model] for x in case["observed"]]
+            a, b = case["observed"]
+            case["repeat_difference"] = abs(a - b)
+            for trial, ok in enumerate(case["in_range"], 1):
+                if not ok:
+                    diagnostics.append(f"Setup {i}: {key} trial {trial} outside the propagated bounds.")
+    for key, summary in doc["summary"].items():
+        cases = [row["contact"][key] for row in doc["setups"]]
+        summary["unit"] = "mm" if key == "travel" else "deg"
+        summary["max_repeat_difference"] = max(c["repeat_difference"] for c in cases)
+        for model in ("nominal", "occt_contact"):
+            residuals = [x for c in cases for x in c[model + "_residual"]]
+            summary[model] = dict(
+                mean_signed_error=statistics.mean(residuals),
+                mean_absolute_error=statistics.mean(map(abs, residuals)),
+                max_absolute_error=max(map(abs, residuals)),
+            )
+    doc["diagnostics"] = diagnostics
+    return doc
+
+
+def validation_markdown(doc):
+    lines = [
+        f"# K14: {doc['verdict']}",
+        "",
+        "18 contact readings and 3 control sweeps. Input origin is unverified. "
+        "Agreement is conditional on the entered bounds and cannot establish safety.",
+        "",
+        "Calibration (mm): " + ", ".join(f"{k} = {v}" for k, v in doc["calibration_mm"].items()),
+        "",
+        "Controls (setups 1-3): " + ", ".join(r["observed_control"] for r in doc["setups"]),
+        "",
+        *(f"- {msg}" for msg in doc["diagnostics"] or ["All controls clear and all contacts within bounds."]),
+        "",
+        "Residual = observed minus predicted. OCCT contact extrapolates two positive gaps after STEP "
+        "reimport. Bounds propagate the entered length, play and readout errors through the as-built "
+        "analytic model. Repeat difference is the absolute difference within one placement.",
+    ]
+    for key, stats in doc["summary"].items():
+        unit = stats["unit"]
+        lines.extend(
+            [
+                "",
+                f"## {key.upper()} ({unit})",
+                "",
+                f"Within bounds: {stats['within']}/6. "
+                f"Max repeat difference: {stats['max_repeat_difference']:.4f}.",
+                "",
+                "| Reference | Mean signed | Mean absolute | Max absolute |",
+                "|---|---:|---:|---:|",
+            ]
+        )
+        for model, label in (("nominal", "Nominal CAD"), ("occt_contact", "As-built OCCT")):
+            e = stats[model]
+            lines.append(
+                f"| {label} | {e['mean_signed_error']:.4f} | {e['mean_absolute_error']:.4f} "
+                f"| {e['max_absolute_error']:.4f} |"
+            )
+        lines.extend(
+            [
+                "",
+                "| Setup | Nominal | As-built OCCT | Propagated interval | Observed | Repeat difference |",
+                "|---|---:|---:|---|---|---:|",
+            ]
+        )
+        for i, row in enumerate(doc["setups"], 1):
+            c = row["contact"][key]
+            lines.append(
+                f"| {i} | {c['nominal']:.4f} | {c['occt_contact']:.4f} "
+                f"| [{c['low']:.4f}, {c['high']:.4f}] | {c['observed']} "
+                f"| {c['repeat_difference']:.4f} |"
+            )
+    return "\n".join(lines) + "\n"
+
+
 def unique(pairs):
     obj = {}
     for k, v in pairs:
@@ -328,12 +428,12 @@ def unique(pairs):
 
 def main():
     p = argparse.ArgumentParser(description="K14 local benchmark. New output folder required.")
-    p.add_argument("mode", choices=["nominal", "assess"])
+    p.add_argument("mode", choices=["nominal", "assess", "evaluate"])
     p.add_argument("--readings", type=Path)
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
-    if (args.mode == "assess") != (args.readings is not None):
-        p.error("Only assess requires --readings")
+    if (args.mode != "nominal") != (args.readings is not None):
+        p.error("assess and evaluate require --readings; nominal takes no readings")
     try:
         if args.readings:
             raw = args.readings.read_bytes()
@@ -343,7 +443,7 @@ def main():
             validate(record)
         args.out.mkdir(parents=True, exist_ok=False)
         if args.readings:
-            doc = assess(record, args.out)
+            doc = evaluate(record, args.out) if args.mode == "evaluate" else assess(record, args.out)
             doc.update(
                 source="Operator-entered observations, origin not independently authenticated",
                 input_sha256=hashlib.sha256(raw).hexdigest(),
@@ -357,7 +457,7 @@ def main():
                 "prediction": verify(nominal(), args.out / "cad", True),
             }
         doc["sweepgauge_version"] = __version__
-        if args.readings:
+        if args.mode == "assess":
             report = [
                 "K14 / " + doc["verdict"],
                 "",
@@ -381,6 +481,11 @@ def main():
             report.append("Control sweeps: " + ", ".join(row["observed_control"] for row in doc["setups"]))
             (args.out / "summary.txt").write_text("\n".join(report) + "\n", encoding="utf8")
         text = json.dumps(doc, indent=2, allow_nan=False)
+        if args.mode == "evaluate":
+            (args.out / "validation.md").write_text(validation_markdown(doc), encoding="utf8")
+            (args.out / "validation.json").write_text(text + "\n", encoding="utf8")
+            print(doc["verdict"], args.out / "validation.md")
+            return {"CONSISTENT_WITH_ENTERED_BOUNDS": 0, "DISCREPANCY": 1, "INCONCLUSIVE": 3}[doc["verdict"]]
         (args.out / "results.json").write_text(text + "\n", encoding="utf8")
         print(text)
     except (ValueError, OSError, TypeError, OverflowError, SweepGaugeError) as error:
@@ -388,4 +493,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

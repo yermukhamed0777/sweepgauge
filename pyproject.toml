@@ -4,16 +4,20 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sweepgauge"
-version = "0.1.0rc7"
-description = "Auditable STEP clearance screening for joint paths and multi-part mechanisms"
+version = "0.2.0"
+description = "STEP assembly motion, interference, tolerance and thermal expansion screening for CAD and CI"
 readme = "PACKAGE.md"
 requires-python = ">=3.12,<3.13"
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY.md"]
 authors = [{ name = "SweepGauge contributors" }]
-keywords = ["step", "cad", "clearance", "interference", "occt"]
+keywords = ["step", "cad", "clearance", "interference", "occt", "kinematics", "tolerances", "thermal expansion", "cte"]
 classifiers = [
   "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "Intended Audience :: Manufacturing",
+  "Topic :: Scientific/Engineering",
+  "Topic :: Scientific/Engineering :: Physics",
   "Programming Language :: Python :: 3.12",
   "Operating System :: Microsoft :: Windows",
   "Operating System :: POSIX :: Linux",
@@ -24,6 +28,7 @@ dependencies = [
 ]
 
 [project.urls]
+Homepage = "https://github.com/yermukhamed0777/sweepgauge"
 Repository = "https://github.com/yermukhamed0777/sweepgauge"
 Issues = "https://github.com/yermukhamed0777/sweepgauge/issues"
 Documentation = "https://github.com/yermukhamed0777/sweepgauge#readme"

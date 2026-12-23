@@ -5,6 +5,7 @@ const browser=await require(pw)[engine].launch({executablePath:exe,headless:true
 try{
 const p=await browser.newPage({offline:true,reducedMotion:"reduce"}),errors=[]
 p.on("pageerror",e=>errors.push(e.message))
+p.on("console",m=>{if(m.type()==="error")errors.push(m.text())})
 p.on("request",r=>{if(/^https?:/.test(r.url()))errors.push(r.url())})
 await p.goto(url.pathToFileURL(path.resolve(html)).href)
 assert.deepEqual(errors,[])

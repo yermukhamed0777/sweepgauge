@@ -12,7 +12,7 @@ from typing import Any
 
 from .analysis import TOOL_VERSION
 from .errors import InputError, OutputError
-from .geometry.occt import OcctBackend, backend_version
+from .geometry.occt import OcctBackend, _occt, backend_version
 from .model import Config, classify_measurement, sanitize
 
 MAX_TRIANGLES = 350_000
@@ -20,28 +20,20 @@ MAX_BYTES = 48 * 1024 * 1024
 
 
 def _mesh(shape: Any, budget: list[int]) -> dict[str, Any]:
-    from OCP.Bnd import Bnd_Box
-    from OCP.BRep import BRep_Tool
-    from OCP.BRepBndLib import BRepBndLib
-    from OCP.BRepMesh import BRepMesh_IncrementalMesh
-    from OCP.TopAbs import TopAbs_FACE, TopAbs_REVERSED
-    from OCP.TopExp import TopExp_Explorer
-    from OCP.TopLoc import TopLoc_Location
-    from OCP.TopoDS import TopoDS
-
-    box = Bnd_Box()
-    BRepBndLib.Add_s(shape, box, False)
+    api = _occt()
+    box = api["Bnd_Box"]()
+    api["BRepBndLib"].Add_s(shape, box, False)
     tolerance = max(math.sqrt(box.SquareExtent()) / 2400, 1e-7)
-    mesh = BRepMesh_IncrementalMesh(shape, tolerance, False, 0.14, False)
+    mesh = api["BRepMesh_IncrementalMesh"](shape, tolerance, False, 0.14, False)
     if not mesh.IsDone():
         raise InputError("Display tessellation failed")
-    explorer = TopExp_Explorer(shape, TopAbs_FACE)
+    explorer = api["TopExp_Explorer"](shape, api["TopAbs_FACE"])
     vertices: list[float] = []
     triangles: list[int] = []
     while explorer.More():
-        face = TopoDS.Face(explorer.Current())
-        loc = TopLoc_Location()
-        poly = BRep_Tool.Triangulation_s(face, loc)
+        face = api["TopoDS"].Face(explorer.Current())
+        loc = api["TopLoc_Location"]()
+        poly = api["BRep_Tool"].Triangulation_s(face, loc)
         if poly is None or not poly.NbTriangles():
             raise InputError("A STEP face has no display triangles")
         budget[0] -= poly.NbTriangles()
@@ -54,7 +46,7 @@ def _mesh(shape: Any, budget: list[int]) -> dict[str, Any]:
         for i in range(1, poly.NbNodes() + 1):
             p = poly.Node(i).Transformed(transform)
             vertices.extend((p.X(), p.Y(), p.Z()))
-        reverse = face.Orientation() == TopAbs_REVERSED
+        reverse = face.Orientation() == api["TopAbs_REVERSED"]
         for i in range(1, poly.NbTriangles() + 1):
             a, b, c = poly.Triangle(i).Get()
             triangles.extend((base + a, base + c, base + b) if reverse else (base + a, base + b, base + c))

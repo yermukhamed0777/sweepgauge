@@ -37,6 +37,7 @@ CHECK_KEYS = {
     "contact_band_mm",
     "volume_tolerance_mm3",
 }
+ASSEMBLY_CHECK_KEYS = CHECK_KEYS | {"min_clearance_mm"}
 MOTION_COMMON = {"kind", "axis"}
 MOTION_REV = MOTION_COMMON | {"origin_mm", "start_deg", "end_deg"}
 MOTION_PRIS = MOTION_COMMON | {"start_mm", "end_mm"}
@@ -326,7 +327,7 @@ def validate_document(obj: dict[str, Any], source_dir: Path, config_file: Path) 
     else:
         raise ConfigError("sampling.mode must be 'adaptive' or 'uniform'", location="sampling.mode")
 
-    checks = parse_checks(obj.get("checks"))
+    checks = parse_checks(obj.get("checks"), allow_clearance_alias=True)
     return Config(
         source_dir=source_dir,
         config_file=config_file,
@@ -356,11 +357,32 @@ def load_config(path: str | os.PathLike[str]) -> Config:
     return validate_document(document, p.resolve().parent, p.resolve())
 
 
-def parse_checks(raw_checks: Any) -> ChecksConfig:
+def parse_checks(raw_checks: Any, *, allow_clearance_alias: bool = False) -> ChecksConfig:
     if not isinstance(raw_checks, dict):
         raise ConfigError("checks must be a mapping", location="checks")
-    _check_keys(raw_checks, CHECK_KEYS, "checks")
-    g = float(_number(raw_checks.get("required_gap_mm"), "checks.required_gap_mm", positive=True))
+    _check_keys(raw_checks, ASSEMBLY_CHECK_KEYS if allow_clearance_alias else CHECK_KEYS, "checks")
+    has_required = "required_gap_mm" in raw_checks
+    has_minimum = "min_clearance_mm" in raw_checks
+    if allow_clearance_alias:
+        if has_required == has_minimum:
+            raise ConfigError(
+                "checks must specify exactly one of required_gap_mm or min_clearance_mm",
+                location="checks",
+                remediation="use min_clearance_mm (including 0 for exact contact) or legacy required_gap_mm",
+            )
+        gap_key = "min_clearance_mm" if has_minimum else "required_gap_mm"
+        raw_gap = raw_checks.get(gap_key)
+        if has_minimum:
+            g = float(_number(raw_gap, "checks.min_clearance_mm"))
+            if g < 0:
+                raise ConfigError(
+                    "checks.min_clearance_mm must be nonnegative", location="checks.min_clearance_mm"
+                )
+        else:
+            g = float(_number(raw_gap, "checks.required_gap_mm", positive=True))
+    else:
+        gap_key = "required_gap_mm"
+        g = float(_number(raw_checks.get("required_gap_mm"), "checks.required_gap_mm", positive=True))
     e = float(
         _number(raw_checks.get("numerical_allowance_mm"), "checks.numerical_allowance_mm", positive=True)
     )
@@ -368,15 +390,17 @@ def parse_checks(raw_checks: Any) -> ChecksConfig:
     vtol = float(
         _number(raw_checks.get("volume_tolerance_mm3"), "checks.volume_tolerance_mm3", positive=True)
     )
-    if g <= 0:
+    if g <= 0 and not (allow_clearance_alias and gap_key == "min_clearance_mm"):
         raise ConfigError(
-            "v1 requires a strictly positive required_gap_mm; "
-            "zero-clearance 'touch allowed' semantics are out of scope",
+            "required_gap_mm must be strictly positive; use min_clearance_mm "
+            "(including 0 for exact contact) when zero clearance is intended",
             location="checks.required_gap_mm",
         )
-    if not (band <= e < g):
+    if band > e:
+        raise ConfigError("require contact_band_mm <= numerical_allowance_mm", location="checks")
+    if g > 0 and not (band <= e < g):
         raise ConfigError(
             "require contact_band_mm <= numerical_allowance_mm < required_gap_mm",
             location="checks",
         )
-    return ChecksConfig(g, e, band, vtol)
+    return ChecksConfig(g, e, band, vtol, gap_key)

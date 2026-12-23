@@ -15,7 +15,11 @@ from .analysis import STATUS_FAIL, STATUS_SCREENED, STATUS_UNRESOLVED, TOOL_VERS
 from .assembly import _pair, _verify
 from .errors import ConfigError, OutputError
 from .geometry.occt import _load_part, _occt, backend_version
+from .geometry.protocol import ImportMetadata
 from .mechanism import Assembly, Tolerance
+from .parallel import parallel_map, validate_jobs, validate_timeout
+
+_WORKER_STATE: tuple[Any, dict[str, Any], dict[str, ImportMetadata]] | None = None
 
 
 def _draw(model: Assembly, rng: random.Random) -> tuple[Assembly, dict[str, Any]]:
@@ -48,11 +52,66 @@ def _wilson(count: int, n: int) -> tuple[float, float]:
     return (0.0 if count == 0 else (center - width) / scale, 1.0 if count == n else (center + width) / scale)
 
 
-def simulate(model: Assembly, *, samples: int, seed: int, out: Path) -> dict[str, Any]:
+def _evaluate_trial(
+    draw: Assembly,
+    errors: dict[str, Any],
+    index: int,
+    api: Any,
+    solids: dict[str, Any],
+    meta: dict[str, ImportMetadata],
+) -> tuple[dict[str, Any], list[tuple[tuple[str, str], str]]]:
+    extra = {v.part.id: v.tolerance.material_mm for v in draw.links}
+    worst = STATUS_SCREENED
+    issues = []
+    states: list[tuple[tuple[str, str], str]] = []
+    for a, b in combinations(solids, 2):
+        target = draw.checks.required_gap_mm + extra[a] + extra[b]
+        trial = replace(draw, checks=replace(draw.checks, required_gap_mm=target))
+        result = _pair(trial, api, solids, meta, a, b)
+        state = result["status"]
+        states.append(((a, b), state))
+        if state != STATUS_SCREENED:
+            issues.append(dict(pair=[a, b], status=state, target_mm=target, critical=result["critical"]))
+            if worst != STATUS_FAIL:
+                worst = state
+    return dict(draw=index, errors=errors, status=worst, issues=issues), states
+
+
+def _init_worker(model: Assembly) -> None:
+    global _WORKER_STATE
+    api = _occt()
+    solids = {}
+    meta = {}
+    for link in model.links:
+        solids[link.part.id], meta[link.part.id] = _load_part(link.part, api)
+    _WORKER_STATE = (api, solids, meta)
+
+
+def _worker_trial(
+    task: tuple[int, Assembly, dict[str, Any]],
+) -> tuple[dict[str, Any], list[tuple[tuple[str, str], str]]]:
+    if _WORKER_STATE is None:
+        raise RuntimeError("Simulation worker state was not initialized")
+    index, draw, errors = task
+    api, solids, meta = _WORKER_STATE
+    return _evaluate_trial(draw, errors, index, api, solids, meta)
+
+
+def simulate(
+    model: Assembly,
+    *,
+    samples: int,
+    seed: int,
+    out: Path,
+    jobs: int = 1,
+    timeout_s: float | None = None,
+) -> dict[str, Any]:
     """Use one draw per component per build, shared by all poses and pairs."""
     out = Path(out).absolute()
     if out.exists() or out.is_symlink():
         raise OutputError("Use a new simulation folder")
+    validate_jobs(jobs)
+    validate_timeout(timeout_s)
     n = len(model.links)
     if (
         type(samples) is not int
@@ -62,36 +121,46 @@ def simulate(model: Assembly, *, samples: int, seed: int, out: Path) -> dict[str
         or samples * model.max_poses * n * (n - 1) // 2 > 2000000
     ):
         raise ConfigError(
-            "Use 1..10000 draws, a nonnegative 63-bit seed and at most 2000000 possible queries"
+            "Use 1..10000 draws, a nonnegative 63-bit seed and at most 2000000 possible queries",
+            location="simulation",
+            remediation="reduce --samples or the per-pair pose budget and check --seed",
         )
     _verify(model)
     rng = random.Random(seed)
-    api = _occt()
-    solids = {}
-    meta = {}
-    for link in model.links:
-        solids[link.part.id], meta[link.part.id] = _load_part(link.part, api)
     states = (STATUS_FAIL, STATUS_SCREENED, STATUS_UNRESOLVED)
     totals = dict.fromkeys(states, 0)
-    pairs = {(a, b): dict.fromkeys(states, 0) for a, b in combinations(solids, 2)}
+    pair_keys = [(link_a.part.id, link_b.part.id) for link_a, link_b in combinations(model.links, 2)]
+    pairs = {key: dict.fromkeys(states, 0) for key in pair_keys}
     trials = []
-    for i in range(samples):
-        draw, errors = _draw(model, rng)
-        extra = {v.part.id: v.tolerance.material_mm for v in draw.links}
-        worst = STATUS_SCREENED
-        issues = []
-        for (a, b), counts in pairs.items():
-            target = model.checks.required_gap_mm + extra[a] + extra[b]
-            trial = replace(draw, checks=replace(model.checks, required_gap_mm=target))
-            result = _pair(trial, api, solids, meta, a, b)
-            state = result["status"]
-            counts[state] += 1
-            if state != STATUS_SCREENED:
-                issues.append(dict(pair=[a, b], status=state, target_mm=target, critical=result["critical"]))
-                if worst != STATUS_FAIL:
-                    worst = state
-        totals[worst] += 1
-        trials.append(dict(draw=i, errors=errors, status=worst, issues=issues))
+    results: list[tuple[dict[str, Any], list[tuple[tuple[str, str], str]]]]
+    if jobs == 1 and timeout_s is None:
+        api = _occt()
+        solids = {}
+        meta = {}
+        for link in model.links:
+            solids[link.part.id], meta[link.part.id] = _load_part(link.part, api)
+        results = []
+        for i in range(samples):
+            draw, errors = _draw(model, rng)
+            results.append(_evaluate_trial(draw, errors, i, api, solids, meta))
+    else:
+        plans = []
+        for i in range(samples):
+            draw, errors = _draw(model, rng)
+            plans.append((i, draw, errors))
+        results = parallel_map(
+            _worker_trial,
+            plans,
+            jobs=jobs,
+            initializer=_init_worker,
+            initargs=(model,),
+            timeout_s=timeout_s,
+        )
+    for trial, states_list in results:
+        totals[trial["status"]] += 1
+        trials.append(trial)
+        for key, state in states_list:
+            pairs[key][state] += 1
     _verify(model)
     failures = totals[STATUS_FAIL]
     unknown = totals[STATUS_UNRESOLVED]

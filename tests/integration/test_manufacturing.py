@@ -1,4 +1,5 @@
 import json
+import math
 from dataclasses import replace
 
 import pytest
@@ -30,6 +31,15 @@ def test_slider_envelope_and_equality(examples):
     assert cfg.checks.required_gap_mm == 0.05
     with pytest.raises(InputError):
         tolerance(cfg, Tolerances(0, 0, 0, 1))
+
+
+def test_advisory_rss_cannot_screen_shortfall(examples):
+    result = tolerance(slider(examples), STACK)
+    assert result["status"] == "BUDGET_SHORTFALL" and result["exit_code"] == 3
+    assert result["remaining_margin_mm"] is None
+    assert result["contributions_mm"]["advisory_rss_mm"] == pytest.approx(math.sqrt(0.41))
+    assert result["advisory_rss_mm"] == pytest.approx(math.sqrt(0.41))
+    assert result["advisory_rss_margin_mm"] > 0
 
 
 def test_search_grid_and_reproduction(examples, tmp_path):

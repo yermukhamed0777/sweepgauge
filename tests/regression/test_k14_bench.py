@@ -1,7 +1,10 @@
 """K14 synthetic regression inputs. Never import these as physical data."""
 
 import importlib.util
+import json
 import math
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -28,6 +31,56 @@ def simulated_record():
             for _ in range(3)
         ],
     )
+
+
+@pytest.mark.parametrize(("control", "exit_code"), [("clear", 0), ("contact", 1), ("uncertain", 3)])
+def test_evaluate_cli_synthetic_only(tmp_path, control, exit_code):
+    record = simulated_record()
+    record["mounts"][1].update(slide=158, travel=[24, 24.5], control=control)
+    readings = tmp_path / "synthetic-only.json"
+    readings.write_text(json.dumps(record))
+    out = tmp_path / "review"
+    proc = subprocess.run(
+        [sys.executable, bench.__file__, "evaluate", "--readings", readings, "--out", out],
+        cwd=tmp_path,
+        capture_output=True,
+        timeout=120,
+    )
+    assert proc.returncode == exit_code, proc.stderr
+    doc = json.loads((out / "validation.json").read_text(encoding="utf8"))
+    assert (
+        doc["verdict"]
+        == {0: "CONSISTENT_WITH_ENTERED_BOUNDS", 1: "DISCREPANCY", 3: "INCONCLUSIVE"}[exit_code]
+    )
+    assert (out / "readings.json").read_bytes() == readings.read_bytes()
+    md = (out / "validation.md").read_text(encoding="utf8")
+    assert "As-built OCCT" in md and "Nominal CAD" in md and "Propagated interval" in md
+    assert (f"Setup 2: control {control}" in md) == bool(exit_code)
+    stats = doc["summary"]["travel"]
+    assert stats["nominal"]["max_absolute_error"] == 1.5
+    assert stats["occt_contact"]["max_absolute_error"] == pytest.approx(0.5)
+    assert stats["occt_contact"]["mean_absolute_error"] == pytest.approx(0.5 / 6)
+    assert stats["max_repeat_difference"] == 0.5
+    for key in bench.CASES:
+        assert doc["summary"][key]["within"] == 6
+        case = doc["setups"][1]["contact"][key]
+        assert case["occt_contact"] == pytest.approx(case["expected"], abs=1e-4)
+        assert case["low"] < case["occt_contact"] < case["high"]
+
+
+def test_evaluate_rejects_bad_scale_before_writing(tmp_path):
+    record = simulated_record()
+    record["dimensions"]["scale2x"] = 98
+    readings = tmp_path / "bad-scale.json"
+    readings.write_text(json.dumps(record))
+    out = tmp_path / "review"
+    p = subprocess.run(
+        [sys.executable, bench.__file__, "evaluate", "--readings", readings, "--out", out],
+        cwd=tmp_path,
+        capture_output=True,
+        timeout=30,
+    )
+    assert p.returncode == 2 and b"scale2x" in p.stderr and not out.exists()
 
 
 def test_nominal_full_exchange(tmp_path):

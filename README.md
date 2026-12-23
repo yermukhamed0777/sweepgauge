@@ -3,7 +3,47 @@
 [![Windows and Ubuntu CI](https://github.com/yermukhamed0777/sweepgauge/actions/workflows/ci.yml/badge.svg)](https://github.com/yermukhamed0777/sweepgauge/actions/workflows/ci.yml)
 [MIT license](LICENSE) · [Contribute](CONTRIBUTING.md) · [Report a problem](https://github.com/yermukhamed0777/sweepgauge/issues/new/choose) · [Security](SECURITY.md)
 
-**Which parts interfere as a mechanism moves?** Check every pair along a synchronized joint path, inspect the critical poses in 3D and export the placed assembly for CAD review. The command line runs locally on CPython 3.12 with Open CASCADE.
+SweepGauge checks B-Rep STEP assemblies for collisions and loss of clearance along synchronized joint paths. It combines deterministic motion bounds, manufacturing tolerances and differential thermal expansion (CTE) in repeatable CAD and CI checks. Inspect critical poses and temperature cases in offline HTML reports.
+
+## Key capabilities & verified benchmarks
+
+| Capability | Evidence or workflow |
+|---|---|
+| [Certified curved reach and lowest-common-ancestor bounds](docs/mathematics.md) | Cam: 81 → 67 evaluations. Turret: 658 → 26 against a root-frame control. **0 / 1,499** dense oracle violations. |
+| [Differential-CTE screening](docs/studies.md#in-situ-shutter) | In-situ sample stage shutter: Al 6061-T6 has **0.0501 mm interference at 170°C**. Ti-6Al-4V screens at 20, 95 and 170°C with **0.09615 mm** minimum nominal clearance. |
+| [Multi-joint assemblies](docs/assemblies.md) | Import a single XDE STEP assembly, author the joints, then check every pair. The 16-part benchmark checks 120 pairs. |
+| [Revision gating](docs/assembly-comparison.md) | Compare pull requests at matched poses and require extra clearance reserve. |
+| [Offline reports](docs/materials-thermo.md) | Explore 3D playback, select a temperature on the clearance chart and inspect the limiting pair. |
+
+## Quickstart
+
+Use CPython 3.12. From this source tree install with `python -m pip install .`. After publication, use `python -m pip install sweepgauge==0.2.0`. The installed examples run in any writable folder. Choose fresh output directories.
+
+```sh
+sweepgauge doctor --json
+sweepgauge example control --out control
+sweepgauge check control/check.yaml --out gap-review
+sweepgauge example cell --out cell
+sweepgauge assembly cell/revised.yaml --out cell-review
+sweepgauge materials list
+sweepgauge example shutter --out stage
+sweepgauge thermal stage/ti64_invar_screened.yaml --out thermal-review --tight-bounds
+```
+
+Open `cell-review/report.html` and `thermal-review/thermal.html` locally. To gate your own repository after publication, add this step after checkout:
+
+```yaml
+- uses: yermukhamed0777/sweepgauge@v0.2.0
+  with:
+    command: assembly
+    manifest: cad/stage.yaml
+```
+
+See [FreeCAD, CadQuery, build123d and GitHub Actions](docs/integrations.md) for export examples, pytest and a two-stage pull request workflow.
+
+## Scope & honesty
+
+This alpha release candidate screens the authored motion under explicit numerical and geometric assumptions. The [benchtop protocol](benchmarks/k14/README.md) is ready and awaits recorded hardware readings. Thermal cases assume isothermal free expansion at discrete temperatures. Thermo-elastic stress, bowing, transient heat flow and physical safety require separate analysis. See [limitations](docs/limitations.md).
 
 ![Offline rocker comparison showing the original and revised stop](docs/images/rocker.png)
 
@@ -19,6 +59,20 @@ python -m sweepgauge doctor --json
 ```
 
 This experimental project welcomes [contributions](CONTRIBUTING.md), especially minimal STEP examples with known clearances from different CAD exporters. Use synthetic geometry you can share. Include expected values and units. See [surface maps, statistical studies and continuous adjustment](docs/studies.md) for a worked example.
+
+## Screen a hot-stage shutter
+
+The installed package generates the four STEP solids and both manifests. Run these commands individually because the aluminium case intentionally exits 1:
+
+```sh
+sweepgauge example shutter --out shutter
+sweepgauge thermal shutter/al6061_seizure.yaml --out hot-al
+sweepgauge thermal shutter/ti64_invar_screened.yaml --out hot-ti
+```
+
+Open `hot-al/thermal.html` and `hot-ti/thermal.html` locally. Both blades start with 0.18 mm clearance. At 170°C the aluminium blade overlaps the guard (exit 1); the titanium blade retains 0.09615 mm nominal clearance and screens at all three temperatures (exit 0). Inspect `thermal.md`, `thermal.csv`, `thermal.json` and the individual `per_temp` results. See [material inputs and assumptions](docs/materials-thermo.md) and [benchmark evidence](docs/studies.md). The study assumes uniform free expansion at discrete temperatures.
+
+`--tight-bounds` is optional for `check`, `tolerance`, `assembly`, `assembly-compare` and `thermal`. It uses exact polyhedral vertices or conservative curved enclosures with a box fallback. Default runs keep the AABB bound. See the [motion and reach derivations](docs/mathematics.md).
 
 ## Compare two assembly revisions
 
@@ -76,7 +130,7 @@ Use a new Python 3.12 environment. The command and import are now both `sweepgau
 
 ## Try the release candidate
 
-This is the public 0.1.0rc7 source preview under the [MIT license](LICENSE). Use the extracted source directory containing pyproject.toml. Installation needs package downloads or a populated cache. Use trusted files and a new output directory for each run.
+The 0.2.0 source candidate uses the [MIT license](LICENSE). Use the extracted source directory containing pyproject.toml. Installation needs package downloads or a populated cache. Use trusted files and a new output directory for each run.
 
 ### Windows PowerShell
 
@@ -110,7 +164,7 @@ sweepgauge check examples-local/hinge/revised.yaml --out reports/hinge-revised
 
 Expect **exit 1** for the rotor. Open `reports/rotor/report.html` to see the collision. The revised hinge should exit 0. Check the doctor's self-test before trusting a run. A successful screen assumes rigid geometry, correct placements and a suitable numerical allowance. It cannot establish physical fit or safety.
 
-If you have the local wheel, replace the dot in the install command with the path to `sweepgauge-0.1.0rc7-py3-none-any.whl`. The native dependency still needs a compatible platform wheel. See [third-party components](THIRD_PARTY.md).
+If you have the local wheel, replace the dot in the install command with the path to `sweepgauge-0.2.0-py3-none-any.whl`. The native dependency still needs a compatible platform wheel. See [third-party components](THIRD_PARTY.md).
 
 ## Interactive 3D review
 

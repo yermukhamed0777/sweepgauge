@@ -39,8 +39,8 @@ Rules enforced at parse time:
 
 - `0 < end − start ≤ 360°` for rotation, positive span for translation; arbitrary negative starts are valid. Absolute coordinate/travel magnitude is bounded to `10⁶`.
 - `max_depth` is an integer 0…24; `max_evaluations` is an integer 3…100000; `intervals` is a positive integer and uniform requires `max_evaluations ≥ intervals + 1`. Uniform mode uses exactly `intervals + 1` positions including both endpoints. `min_span_deg`/`min_span_mm` must be positive. Mixed uniform/adaptive keys are rejected.
-- `required_gap_mm` must be strictly positive: v1 has no zero-clearance "touch allowed" semantics.
-- `contact_band_mm ≤ numerical_allowance_mm < required_gap_mm`, volume tolerance positive and finite.
+- Set exactly one of `required_gap_mm` (positive) or `min_clearance_mm` (nonnegative). A trusted zero gap fails either policy, including `min_clearance_mm: 0`.
+- `contact_band_mm ≤ numerical_allowance_mm`. For positive clearance the allowance must be smaller than that clearance. Volume tolerance must be positive and finite.
 - Relative `.step`/`.stp` files only: absolute, drive-relative, UNC, URL, parent traversal and escaping links are rejected. Aliases to the same file are detected. Each file is non-empty and at most 64 MiB. No filesystem writes occur during validation.
 
 The equivalent JSON form normalizes to the same configuration. The runtime parser and `schemas/config-v1.json` are kept aligned; schema validation is exercised in the regression suite.

@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import math
+import random
 
 import pytest
 from conftest import make_config
 
 from sweepgauge.errors import ConfigError
+from sweepgauge.model import MotionConfig
 from sweepgauge.motion import (
     apply_matrix,
     cross,
+    displacement_bound,
     dot,
     enclosing_radius,
     normalize_axis,
@@ -143,3 +146,248 @@ def test_pose_key_exact_midpoints() -> None:
 
 def test_cross_product_hand() -> None:
     vec_close(cross((1, 0, 0), (0, 1, 0)), (0, 0, 1))
+
+
+def box_vertices(lo: tuple[float, float, float], hi: tuple[float, float, float]):
+    from itertools import product
+
+    return tuple((x, y, z) for x, y, z in product(*zip(lo, hi, strict=True)))
+
+
+def sampled_convex_hull(points: tuple[tuple[float, float, float], ...], seed: int):
+    import random
+
+    rng = random.Random(seed)
+    for _ in range(200):
+        weights = [rng.random() for _ in points]
+        total = sum(weights)
+        yield tuple(sum(points[i][j] * weights[i] for i in range(len(points))) / total for j in range(3))
+
+
+def radial_distance(
+    p: tuple[float, float, float], origin: tuple[float, float, float], u: tuple[float, float, float]
+) -> float:
+    relative = (p[0] - origin[0], p[1] - origin[1], p[2] - origin[2])
+    projection = dot(relative, u)
+    perpendicular = tuple(relative[j] - projection * u[j] for j in range(3))
+    return math.sqrt(dot(perpendicular, perpendicular))
+
+
+def test_polyhedral_radius_is_conservative_and_tighter_for_diagonal_bar() -> None:
+    bounds = (0.0, 0.0, 0.0, 10.0, 10.0, 0.0)
+    vertices = ((0.0, 0.0, 0.0), (10.0, 10.0, 0.0))
+    origin, axis, padding = (10.0, 0.0, 0.0), (0.0, 0.0, 1.0), 2e-6
+    aabb = enclosing_radius(bounds, origin, axis)
+    tight = enclosing_radius(bounds, origin, axis, points=vertices, padding=padding)
+    assert tight < aabb
+    close(tight, 10.0 + padding)
+    for point in sampled_convex_hull(vertices, 11):
+        assert radial_distance(point, origin, axis) <= tight + 1e-9
+
+
+def test_rotated_box_vertex_bound_is_never_underestimated() -> None:
+    bounds = (-1.0, -2.0, -3.0, 1.0, 2.0, 3.0)
+    base = box_vertices(bounds[:3], bounds[3:])
+    origin, axis = (0.5, -0.25, 1.0), normalize_axis((1.0, 2.0, 3.0))
+    for degrees in (0, 13, 47, 91, 200, 317):
+        matrix = pose_matrix(MotionConfig("revolute", origin, axis, 0, 1, "deg"), degrees)
+        moved = tuple(apply_matrix(matrix, p) for p in base)
+        bound = enclosing_radius(bounds, origin, axis, points=moved, padding=1e-6)
+        corner = enclosing_radius(bounds, origin, axis)
+        assert bound <= corner + 1e-6
+        for point in sampled_convex_hull(moved, degrees + 1):
+            assert radial_distance(point, origin, axis) <= bound + 1e-9
+
+
+def test_displacement_bound_covers_seeded_rotations() -> None:
+    motion = MotionConfig("revolute", (10.0, 0.0, 0.0), (0.0, 0.0, 1.0), 0, 1, "deg")
+    bounds = (0.0, 0.0, 0.0, 10.0, 10.0, 0.0)
+    vertices = ((0.0, 0.0, 0.0), (10.0, 10.0, 0.0))
+    radius = enclosing_radius(bounds, motion.origin_mm, motion.axis, points=vertices, padding=1e-6)
+    fallback = enclosing_radius(bounds, motion.origin_mm, motion.axis, padding=1e-6)
+    assert radius <= fallback
+    for width in (0.25, 7.0, 90.0, 179.0):
+        bound = displacement_bound(motion, radius, width)
+        assert bound is not None
+        half = width / 2
+        for point in sampled_convex_hull(vertices, int(width * 10) + 1):
+            center = rotate_point(point, motion.origin_mm, motion.axis, 0.0)
+            later = rotate_point(point, motion.origin_mm, motion.axis, half)
+            assert math.dist(center, later) <= bound + 1e-9
+
+
+def _unit_perpendiculars(axis: tuple[float, float, float]):
+    trial = (1.0, 0.0, 0.0) if abs(axis[0]) < 0.9 else (0.0, 1.0, 0.0)
+    first = normalize_axis(cross(axis, trial))
+    return first, cross(axis, first)
+
+
+def _sphere_samples(center: tuple[float, float, float], radius: float, seed: int, count: int = 128):
+    rng = random.Random(seed)
+    for _ in range(count):
+        z = rng.uniform(-1.0, 1.0)
+        angle = rng.uniform(0.0, 2.0 * math.pi)
+        ring = math.sqrt(max(0.0, 1.0 - z * z))
+        yield (
+            center[0] + radius * ring * math.cos(angle),
+            center[1] + radius * ring * math.sin(angle),
+            center[2] + radius * z,
+        )
+
+
+def _cylinder_bounds(
+    base: tuple[float, float, float],
+    axis: tuple[float, float, float],
+    radius: float,
+    height: float,
+) -> tuple[float, float, float, float, float, float]:
+    bounds = []
+    for i in range(3):
+        radial = radius * math.sqrt(max(0.0, 1.0 - axis[i] * axis[i]))
+        start = base[i]
+        end = base[i] + height * axis[i]
+        bounds.extend((min(start, end) - radial, max(start, end) + radial))
+    return tuple(bounds)  # type: ignore[return-value]
+
+
+def _cylinder_samples(
+    base: tuple[float, float, float],
+    axis: tuple[float, float, float],
+    radius: float,
+    height: float,
+    seed: int,
+    count: int = 144,
+):
+    rng = random.Random(seed)
+    first, second = _unit_perpendiculars(axis)
+    for index in range(count):
+        angle = rng.uniform(0.0, 2.0 * math.pi)
+        if index % 3 == 0:
+            rho = radius * math.sqrt(rng.random())
+            axial = 0.0 if index % 6 == 0 else height
+        else:
+            rho = radius
+            axial = rng.uniform(0.0, height)
+        yield tuple(
+            base[j] + axial * axis[j] + rho * (math.cos(angle) * first[j] + math.sin(angle) * second[j])
+            for j in range(3)
+        )
+
+
+def _aabb(points):
+    return (
+        min(p[0] for p in points),
+        min(p[1] for p in points),
+        min(p[2] for p in points),
+        max(p[0] for p in points),
+        max(p[1] for p in points),
+        max(p[2] for p in points),
+    )
+
+
+def _assert_displacement_bound(
+    motion: MotionConfig,
+    radius: float,
+    points,
+    widths: tuple[float, ...] = (1.0, 17.0, 90.0, 211.0, 359.0),
+) -> None:
+    for width in widths:
+        bound = displacement_bound(motion, radius, width)
+        assert bound is not None
+        actual = max(
+            math.dist(
+                rotate_point(point, motion.origin_mm, motion.axis, 0.0),
+                rotate_point(point, motion.origin_mm, motion.axis, width / 2.0),
+            )
+            for point in points
+        )
+        assert bound - actual > 1e-9, (width, actual, bound)
+
+
+def _rotated_box(shape: str, rng: random.Random):
+    if shape == "rotated_box":
+        local = ((-1.0, -2.0, -3.0), (1.0, 2.0, 3.0))
+    else:
+        local = ((0.0, -0.5, -0.5), (12.0, 0.5, 0.5))
+    vertices = box_vertices(*local)
+    rotation_axis = normalize_axis((rng.uniform(-1, 1), rng.uniform(-1, 1), rng.uniform(-1, 1)))
+    angle = rng.uniform(0.0, 360.0)
+    shift = (rng.uniform(-3, 3), rng.uniform(-3, 3), rng.uniform(-3, 3))
+    # Rotate about the origin with pose_matrix, then translate.
+    rotation = pose_matrix(MotionConfig("revolute", (0.0, 0.0, 0.0), rotation_axis, 0, 1, "deg"), angle)
+    transformed = tuple(tuple(apply_matrix(rotation, p)[j] + shift[j] for j in range(3)) for p in vertices)
+    samples = (*transformed, *sampled_convex_hull(transformed, rng.randrange(1, 1_000_000)))
+    return transformed, _aabb(transformed), samples
+
+
+def _curved_shape(shape: str, rng: random.Random):
+    if shape == "sphere":
+        center = (rng.uniform(-3, 3), rng.uniform(-3, 3), rng.uniform(-3, 3))
+        radius = rng.uniform(1.0, 5.0)
+        bounds = (
+            center[0] - radius,
+            center[1] - radius,
+            center[2] - radius,
+            center[0] + radius,
+            center[1] + radius,
+            center[2] + radius,
+        )
+        samples = tuple(_sphere_samples(center, radius, rng.randrange(1, 1_000_000)))
+        return None, bounds, samples
+    base = (rng.uniform(-2, 2), rng.uniform(-2, 2), rng.uniform(-2, 2))
+    shape_axis = normalize_axis((rng.uniform(-1, 1), rng.uniform(-1, 1), rng.uniform(-1, 1)))
+    radius = rng.uniform(0.5, 3.0)
+    height = rng.uniform(2.0, 10.0)
+    bounds = _cylinder_bounds(base, shape_axis, radius, height)
+    samples = tuple(_cylinder_samples(base, shape_axis, radius, height, rng.randrange(1, 1_000_000)))
+    return None, bounds, samples
+
+
+@pytest.mark.parametrize("shape", ["rotated_box", "elongated_bar", "sphere", "cylinder"])
+def test_seeded_reach_and_displacement_bounds_cover_sampled_shapes(shape: str) -> None:
+    rng = random.Random({"rotated_box": 11, "elongated_bar": 22, "sphere": 33, "cylinder": 44}[shape])
+    padding = 1e-6
+    for _ in range(3):
+        if shape in ("rotated_box", "elongated_bar"):
+            vertices, bounds, samples = _rotated_box(shape, rng)
+        else:
+            vertices, bounds, samples = _curved_shape(shape, rng)
+        pivot = (rng.uniform(-6, 6), rng.uniform(-6, 6), rng.uniform(-6, 6))
+        axis = normalize_axis((rng.uniform(-1, 1), rng.uniform(-1, 1), rng.uniform(-1, 1)))
+        motion = MotionConfig("revolute", pivot, axis, 0, 1, "deg")
+        fallback = enclosing_radius(bounds, pivot, axis, padding=padding)
+        sampled_max = max(radial_distance(point, pivot, axis) for point in samples)
+        assert fallback > sampled_max
+        _assert_displacement_bound(motion, fallback, samples)
+        if vertices is not None:
+            tight = enclosing_radius(bounds, pivot, axis, points=vertices, padding=padding)
+            assert tight <= fallback + 1e-12
+            assert tight > sampled_max
+            _assert_displacement_bound(motion, tight, samples)
+
+
+@pytest.mark.parametrize(
+    ("width", "expected"),
+    [
+        (60.0, 2.0 * 10.0 * math.sin(math.radians(60.0) / 4.0)),
+        (180.0, 2.0 * 10.0 * math.sin(math.radians(180.0) / 4.0)),
+        (270.0, 2.0 * 10.0 * math.sin(math.radians(270.0) / 4.0)),
+        (360.0, 20.0),
+        (400.0, 20.0),
+    ],
+)
+def test_displacement_bound_piecewise_chord_switch(width: float, expected: float) -> None:
+    motion = MotionConfig("revolute", (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), 0.0, 360.0, "deg")
+    bound = displacement_bound(motion, 10.0, width)
+    assert bound is not None
+    close(bound, expected, 1e-12)
+    # Dense rotation oracle: any pair of angles separated by at most width/2
+    # cannot exceed the reported half-span chord.
+    points = [(10.0, 0.0, 0.0), (0.0, 10.0, 0.0), (-10.0, 0.0, 0.0)]
+    for step in range(33):
+        center = width * step / 32.0
+        for point in points:
+            moved = rotate_point(point, motion.origin_mm, motion.axis, center)
+            for half in (-width / 4.0, width / 4.0):
+                other = rotate_point(point, motion.origin_mm, motion.axis, center + half)
+                assert math.dist(moved, other) <= bound + 1e-9

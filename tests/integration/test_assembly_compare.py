@@ -58,6 +58,15 @@ def _pair(payload: dict, a: str, b: str) -> dict:
     raise AssertionError(f"pair {a}/{b} not in report")
 
 
+@pytest.mark.parametrize("invalid", ["nan", "-1", "inf"])
+def test_invalid_reserve_has_actionable_error(cell, tmp_path, invalid):
+    output = tmp_path / "comparison"
+    process = _compare(cell, cell / BASELINE, cell / CHECK, output, "--reserve-mm", invalid, "--json")
+    assert process.returncode == 2 and not output.exists()
+    error = json.loads(process.stdout)["error"]
+    assert error["location"] == "--reserve-mm" and "millimetres" in error["remediation"]
+
+
 def test_identical_inputs_are_clean(cell: Path, same: Path, tmp_path: Path) -> None:
     out = tmp_path / "out"
 
@@ -74,6 +83,22 @@ def test_identical_inputs_are_clean(cell: Path, same: Path, tmp_path: Path) -> N
     assert "CLEAN" in text
     for name in ("comparison.json", "pairs.csv", "matched.csv", "summary.md", "report.html"):
         assert (out / name).is_file()
+    for side in ("baseline", "candidate"):
+        evidence = json.loads((out / side / "result.json").read_text(encoding="utf-8"))
+        assert evidence["reach_bounds"]["tight"] is False
+        assert set(evidence["reach_bounds"]["methods"].values()) == {"aabb_corner"}
+
+
+def test_tight_bounds_cli_writes_tight_reach_evidence(cell: Path, same: Path, tmp_path: Path) -> None:
+    out = tmp_path / "out"
+
+    proc = _compare(cell, cell / BASELINE, same, out, "--tight-bounds")
+
+    assert proc.returncode == 0, proc.stderr
+    for side in ("baseline", "candidate"):
+        evidence = json.loads((out / side / "result.json").read_text(encoding="utf-8"))
+        assert evidence["reach_bounds"]["tight"] is True
+        assert set(evidence["reach_bounds"]["methods"].values()) == {"conservative_hull"}
 
 
 def test_regression_is_reported(cell: Path, regressed: Path, tmp_path: Path) -> None:
@@ -158,7 +183,7 @@ def test_existing_output_directory_is_not_reused(cell: Path, same: Path, tmp_pat
 def test_identical_manifest_changed_step_and_atomic_output(cell, tmp_path):
     import shutil
 
-    from sweepgauge import OutputError, compare_assemblies
+    from sweepgauge import ConfigError, OutputError, compare_assemblies
 
     left = tmp_path / "left"
     right = tmp_path / "right"
@@ -166,12 +191,19 @@ def test_identical_manifest_changed_step_and_atomic_output(cell, tmp_path):
         shutil.copytree(cell, folder)
     shutil.copyfile(left / "raised.step", left / "gate.step")
     out = tmp_path / "review"
-    doc, _, code = compare_assemblies(left / CHECK, right / CHECK, out)
+    serial, serial_text, serial_code = compare_assemblies(left / CHECK, right / CHECK)
+    doc, text, code = compare_assemblies(left / CHECK, right / CHECK, out, jobs=2, timeout_s=60)
+    assert (doc, text, code) == (serial, serial_text, serial_code)
+    single_timed = compare_assemblies(left / CHECK, right / CHECK, jobs=1, timeout_s=60)
+    assert single_timed == (serial, serial_text, serial_code)
     assert code == 1 and not doc["identical_inputs"] and doc["changed_step_ids"] == ["Gate"]
     assert _pair(doc, "Gate", "Tool")["classification"] == "NEW_OVERLAP"
     assert (out / "baseline/report.html").exists() and (out / "candidate/report.html").exists()
     with pytest.raises(OutputError):
         compare_assemblies(left / CHECK, right / CHECK, out)
+    for kwargs in ({"jobs": 0}, {"timeout_s": 0}, {"timeout_s": float("nan")}):
+        with pytest.raises(ConfigError):
+            compare_assemblies(left / CHECK, right / CHECK, **kwargs)
 
 
 def test_motion_requires_explicit_opt_in(cell, regressed, tmp_path):

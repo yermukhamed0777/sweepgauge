@@ -54,7 +54,10 @@ class Tolerances:
             raise InputError("Tolerance stack is too large") from exc
         if not math.isfinite(total):
             raise InputError("Tolerance stack is too large")
-        return {**terms, "total": total}
+        # Advisory only: independent random errors combine in quadrature. This
+        # value never replaces the conservative additive `total` for screening.
+        advisory = math.sqrt(math.fsum(value * value for value in terms.values()))
+        return {**terms, "total": total, "advisory_rss_mm": advisory}
 
 
 def _verify(config: Config) -> None:
@@ -82,16 +85,22 @@ def _summary(result: Result) -> dict[str, Any]:
     }
 
 
-def tolerance(config: Config, bounds: Tolerances) -> dict[str, Any]:
+def tolerance(config: Config, bounds: Tolerances, *, tight_bounds: bool = False) -> dict[str, Any]:
     """Screen additive geometric losses independently of numerical allowance."""
     if bounds.index_deg and config.motion.kind != "revolute":
         raise InputError("Indexing error applies only to a revolute joint")
     _verify(config)
-    nominal = analyze(config)
+    nominal = analyze(config, tight_bounds=tight_bounds)
     radius = nominal.backend.get("enclosing_radius_mm")
     contributions = bounds.budget(radius)
     raised = _raised(config, contributions["total"])
-    screened = analyze(raised) if contributions["total"] else nominal
+    screened = analyze(raised, tight_bounds=tight_bounds) if contributions["total"] else nominal
+    advisory_rss = contributions["advisory_rss_mm"]
+    advisory_margin = None
+    if nominal.status == STATUS_SCREENED:
+        lowers = [leaf.lower_estimate_mm for leaf in nominal.leaves if leaf.lower_estimate_mm is not None]
+        if lowers:
+            advisory_margin = min(lowers) - (config.checks.required_gap_mm + advisory_rss)
     _verify(config)
     margin = None
     low = None
@@ -121,6 +130,9 @@ def tolerance(config: Config, bounds: Tolerances) -> dict[str, Any]:
         "exit_code": code,
         "bounds": asdict(bounds),
         "contributions_mm": contributions,
+        "advisory_rss_mm": advisory_rss,
+        "advisory_rss_margin_mm": advisory_margin,
+        "advisory_note": "RSS is informational only; additive worst-case bounds gate screening.",
         "radius_mm": radius,
         "original_gap_mm": config.checks.required_gap_mm,
         "screening_target_mm": raised.checks.required_gap_mm,

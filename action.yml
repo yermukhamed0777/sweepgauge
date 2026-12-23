@@ -1,0 +1,66 @@
+name: SweepGauge clearance gate
+description: Screen STEP assemblies, compare revisions or check thermal expansion. A nonzero verdict fails the step.
+inputs:
+  command:
+    description: 'check, assembly, assembly-compare or thermal'
+    default: 'assembly'
+  manifest:
+    description: 'Study manifest relative to the caller workspace (candidate for comparisons)'
+    required: true
+  baseline:
+    description: 'Baseline manifest, required for assembly-compare'
+    default: ''
+  out:
+    description: 'New directory for evidence in the caller workspace'
+    default: 'sweepgauge-report'
+  tight-bounds:
+    description: 'Enable conservative tight reach bounds (true or false)'
+    default: 'true'
+  reserve-mm:
+    description: 'Optional additional clearance for assembly-compare, in mm'
+    default: ''
+  python-version:
+    description: 'Supported CPython version'
+    default: '3.12'
+  package-spec:
+    description: 'Trusted pip requirement; use . to install from this action checkout'
+    default: 'sweepgauge==0.2.0'
+  write-summary:
+    description: 'Append a Markdown verdict to the job summary (true or false)'
+    default: 'true'
+outputs:
+  status:
+    description: Parsed SweepGauge verdict
+    value: ${{ steps.gate.outputs.status }}
+  exit-code:
+    description: Numeric process exit code
+    value: ${{ steps.gate.outputs.exit-code }}
+  report-dir:
+    description: Selected evidence directory
+    value: ${{ steps.gate.outputs.report-dir }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: ${{ inputs.python-version }}
+    - name: Install SweepGauge
+      shell: bash
+      env:
+        SG_PACKAGE: ${{ inputs.package-spec }}
+      run: |
+        set -euo pipefail
+        if [[ "$SG_PACKAGE" == '.' ]]; then cd "$GITHUB_ACTION_PATH"; fi
+        python -I -m pip install -- "$SG_PACKAGE"
+    - name: Run clearance gate
+      id: gate
+      shell: bash
+      env:
+        SG_COMMAND: ${{ inputs.command }}
+        SG_MANIFEST: ${{ inputs.manifest }}
+        SG_BASELINE: ${{ inputs.baseline }}
+        SG_OUT: ${{ inputs.out }}
+        SG_TIGHT: ${{ inputs.tight-bounds }}
+        SG_RESERVE: ${{ inputs.reserve-mm }}
+        SG_SUMMARY: ${{ inputs.write-summary }}
+      run: python -I "$GITHUB_ACTION_PATH/scripts/action.py"

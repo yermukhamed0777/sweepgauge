@@ -19,6 +19,18 @@ Open motion.html locally. The original design deliberately fails the check with 
 
 Try `sweepgauge example cell --out cell` and `sweepgauge assembly cell/check.yaml --out cell-risk`. The original five-part assembly deliberately exits 1. Open cell-risk/report.html to inspect the gate and tool. Check cell/revised.yaml with a fresh output directory to try the correction.
 
+## Thermal screening
+
+```sh
+sweepgauge example shutter --out shutter
+sweepgauge thermal shutter/al6061_seizure.yaml --out hot-al
+sweepgauge thermal shutter/ti64_invar_screened.yaml --out hot-ti
+```
+
+Run each command separately. At 170°C the aluminium model has 0.0501 mm interference (expected exit 1). The titanium model retains 0.09615 mm nominal clearance (exit 0). Compare the two `thermal.html` reports locally.
+
+Use `sweepgauge materials list` and `sweepgauge materials show invar_36` to check expansion coefficients and temperature limits. Supply a material for each part and the requested temperatures in a v2 manifest. Run `sweepgauge thermal stage.yaml --out hot` and open `hot/thermal.html` to inspect critical pairs and margins. The model assumes uniform free expansion and includes first-order CTE and temperature uncertainties in its additive budget. See the [CAD and CI integration guide](https://github.com/yermukhamed0777/sweepgauge/blob/main/docs/integrations.md).
+
 ## Compare revisions
 
 Run `sweepgauge compare rocker/check.yaml rocker/revised.yaml` for a Markdown table of matched poses, or add `--json` to retain exact coordinates and part hashes. The candidate must screen over the entire trajectory. An optional `--reserve-mm` value requests evidence of extra clearance beyond the configured gap.

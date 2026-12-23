@@ -119,7 +119,10 @@ def audit(out, files):
     for name in list(contents):
         if name in ("setup.cfg", "PKG-INFO") or name.startswith("src/sweepgauge.egg-info/"):
             require(not PRIVATE.search(contents.pop(name)), name)
-    compare(contents, {n: d for n, d in files.items() if not n.startswith(".")})
+    compare(
+        contents,
+        {n: d for n, d in files.items() if not n.startswith(".") or n.startswith(".github/workflows/")},
+    )
     for path in (wheel, sdist):
         print(hashlib.sha256(path.read_bytes()).hexdigest(), path.name)
 

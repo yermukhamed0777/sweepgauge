@@ -8,7 +8,78 @@ from pathlib import Path
 from .errors import InputError, SweepGaugeError
 from .geometry.occt import write_synthetic_step
 
-EXAMPLE_NAMES = ("rotor", "control", "slider", "hinge", "rocker", "cell")
+EXAMPLE_NAMES = ("rotor", "control", "slider", "hinge", "rocker", "cell", "shutter")
+
+_SHUTTER = """schema_version: 2
+name: InSituShutterAl6061
+units: mm
+parts:
+  - {id: StageBase, file: StageBase.step, joint: {kind: fixed}, material: invar_36}
+  - id: ApertureGuard
+    file: ApertureGuard.step
+    parent: StageBase
+    joint: {kind: fixed}
+    material: alumina_995
+    thermal_anchor_mm: [65.18, 0, 0]
+  - id: ShutterShaft
+    file: ShutterShaft.step
+    parent: StageBase
+    joint: {kind: revolute, origin_mm: [0, 0, 0], axis: [0, 0, 1], values_deg: [-45, 45]}
+    material: aisi_316l
+  - id: ShutterBlade
+    file: ShutterBlade.step
+    parent: ShutterShaft
+    joint: {kind: fixed}
+    material: al_6061_t6
+sampling: {max_depth: 13, max_poses_per_pair: 1025}
+checks:
+  min_clearance_mm: 0.08
+  numerical_allowance_mm: 0.00001
+  contact_band_mm: 0.00001
+  volume_tolerance_mm3: 1.0e-9
+thermal:
+  reference_temp_c: 20.0
+  temperatures_c: [20.0, 95.0, 170.0]
+  temperature_uncertainty_c: 2.0
+  couple_joint_mounts: true
+"""
+
+_SHUTTER_README = """# In-situ high-temperature sample stage shutter
+
+Run each command from this folder. Use a fresh output directory for each study.
+
+```sh
+sweepgauge thermal al6061_seizure.yaml --out hot-al
+sweepgauge thermal ti64_invar_screened.yaml --out hot-ti
+```
+
+Open each thermal.html. Both blades start with 0.18 mm clearance. At 170 °C the
+aluminium blade interferes by 0.0501 mm (exit 1). Titanium retains a nominal
+0.09615 mm gap (exit 0). These synthetic envelopes assume free, uniform
+expansion at three discrete temperatures. They cannot establish safe operation.
+"""
+
+
+def write_shutter_geometry(folder: Path) -> list[Path]:
+    """Write the same four STEP envelopes for the benchmark and installed example."""
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+
+    base = folder / "StageBase.step"
+    write_synthetic_step(base, BRepPrimAPI_MakeBox(gp_Pnt(-10, -45, -14), 85, 90, 4).Shape())
+    paths = [base]
+    # At alignment the disk reaches x=65 mm. The guard is anchored at its inner tangent.
+    for name, x, z, radius, height in (
+        ("ApertureGuard", 68.18, -3, 3, 6),
+        ("ShutterShaft", 0, -7, 3, 11),
+        ("ShutterBlade", 35, -1, 30, 2),
+    ):
+        path = folder / f"{name}.step"
+        axis = gp_Ax2(gp_Pnt(x, 0, z), gp_Dir(0, 0, 1))
+        write_synthetic_step(path, BRepPrimAPI_MakeCylinder(axis, radius, height).Shape())
+        paths.append(path)
+    return paths
+
 
 _CHECKS = """checks:
   required_gap_mm: 0.05
@@ -154,6 +225,14 @@ def generate_example(name: str, out_dir: str | Path) -> list[Path]:
             "obstacle.step" if name == "rotor" else "clear.step",
         )
         yaml("check.yaml", _rotor_yaml(name, "obstacle.step" if name == "rotor" else "clear.step"))
+    elif name == "shutter":
+        written.extend(write_shutter_geometry(out))
+        yaml("al6061_seizure.yaml", _SHUTTER)
+        titanium = _SHUTTER.replace("Al6061", "Ti64").replace("al_6061_t6", "ti_6al_4v")
+        yaml("ti64_invar_screened.yaml", titanium)
+        readme = out / "README.md"
+        readme.write_text(_SHUTTER_README, encoding="utf-8")
+        written.append(readme)
     elif name == "cell":
         box((-3, -3, -4), (6, 6, 2), "base.step")
         box((0, -1, 0), (20, 2, 2), "arm.step")

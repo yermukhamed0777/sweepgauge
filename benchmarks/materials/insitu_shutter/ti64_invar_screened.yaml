@@ -1,0 +1,32 @@
+schema_version: 2
+name: InSituShutterTi64
+units: mm
+parts:
+  - {id: StageBase, file: StageBase.step, joint: {kind: fixed}, material: invar_36}
+  - id: ApertureGuard
+    file: ApertureGuard.step
+    parent: StageBase
+    joint: {kind: fixed}
+    material: alumina_995
+    thermal_anchor_mm: [65.18, 0, 0]
+  - id: ShutterShaft
+    file: ShutterShaft.step
+    parent: StageBase
+    joint: {kind: revolute, origin_mm: [0, 0, 0], axis: [0, 0, 1], values_deg: [-45, 45]}
+    material: aisi_316l
+  - id: ShutterBlade
+    file: ShutterBlade.step
+    parent: ShutterShaft
+    joint: {kind: fixed}
+    material: ti_6al_4v
+sampling: {max_depth: 13, max_poses_per_pair: 1025}
+checks:
+  min_clearance_mm: 0.08
+  numerical_allowance_mm: 0.00001
+  contact_band_mm: 0.00001
+  volume_tolerance_mm3: 1.0e-9
+thermal:
+  reference_temp_c: 20.0
+  temperatures_c: [20.0, 95.0, 170.0]
+  temperature_uncertainty_c: 2.0
+  couple_joint_mounts: true

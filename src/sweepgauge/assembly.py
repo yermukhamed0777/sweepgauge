@@ -7,13 +7,21 @@ import hashlib
 import json
 import math
 import tempfile
-from collections import deque
 from dataclasses import asdict, replace
+from fractions import Fraction
 from itertools import combinations, product
 from pathlib import Path
 from typing import Any
 
-from .analysis import STATUS_FAIL, STATUS_SCREENED, STATUS_UNRESOLVED, TOOL_VERSION, _reliable_failure
+from .adaptive import (
+    IntervalContext,
+    IntervalDecision,
+    run_adaptive_intervals,
+    select_critical,
+    split_interval,
+    stop_interval,
+)
+from .analysis import STATUS_FAIL, STATUS_SCREENED, STATUS_UNRESOLVED, TOOL_VERSION
 from .errors import ConfigError, InputError, OutputError
 from .geometry.occt import (
     OcctBackend,
@@ -22,6 +30,9 @@ from .geometry.occt import (
     _occt,
     _write_step,
     backend_version,
+    certified_reach_radius,
+    curved_reach_profile,
+    reach_points,
 )
 from .geometry.protocol import ImportMetadata
 from .mechanism import IDENTITY, Assembly, Link
@@ -31,9 +42,13 @@ from .model import (
     THRESHOLD_BELOW,
     Measurement,
     classify_measurement,
+    reliable_failure,
     sanitize,
 )
-from .motion import Matrix4, apply_matrix
+from .motion import Matrix4, Point3, apply_matrix
+from .parallel import parallel_map, validate_jobs, validate_timeout
+
+_WORKER_STATE: tuple[Assembly, Any, dict[str, Any], dict[str, ImportMetadata], bool] | None = None
 
 
 def _branches(links: dict[str, Link], a: str, b: str) -> dict[str, list[Link]]:
@@ -55,26 +70,50 @@ def _branches(links: dict[str, Link], a: str, b: str) -> dict[str, list[Link]]:
     return {a: x, b: y}
 
 
+def _linear_apply(matrix: Matrix4, vector: Point3) -> Point3:
+    return tuple(sum(matrix[i][j] * vector[j] for j in range(3)) for i in range(3))  # type: ignore[return-value]
+
+
+def _linear_transpose_apply(matrix: Matrix4, vector: Point3) -> Point3:
+    return tuple(sum(matrix[j][i] * vector[j] for j in range(3)) for i in range(3))  # type: ignore[return-value]
+
+
 def _bound(
-    branch: list[Link], meta: ImportMetadata, poses: dict[str, Matrix4], lo: float, hi: float
+    branch: list[Link],
+    meta: ImportMetadata,
+    poses: dict[str, Matrix4],
+    lo: Fraction,
+    hi: Fraction,
+    points: tuple[Point3, ...] | None = None,
+    *,
+    certified_axis_radius: Any | None = None,
 ) -> float:
     # Replace joints from root to tip. Descendants are still at midpoint for each replacement.
+    # The radius at every joint is evaluated with the whole distal chain at its midpoint
+    # pose, so the per-joint chord displacements can be summed by the triangle inequality.
     bounds = meta.aabb_mm
+    matrix = poses[meta.id]
     corners = [
-        apply_matrix(poses[meta.id], (p[0], p[1], p[2]))
-        for p in product(*zip(bounds[:3], bounds[3:], strict=True))
+        apply_matrix(matrix, (p[0], p[1], p[2])) for p in product(*zip(bounds[:3], bounds[3:], strict=True))
     ]
+    exact = [apply_matrix(matrix, p) for p in points] if points else None
+    lo_q, hi_q = float(lo), float(hi)
     total = 0.0
     for link in branch:
         motion = link.motion
         if not motion:
             continue
-        delta = abs(link.coordinate(hi) - link.coordinate(lo)) / 2
+        delta = abs(link.coordinate(hi_q) - link.coordinate(lo_q)) / 2
         if motion.kind == "prismatic":
             total += delta
         else:
             pivot = apply_matrix(poses[link.part.id], motion.origin_mm)
-            radius = max(math.dist(pivot, p) for p in corners) + (meta.max_topology_tolerance_mm or 0) + 1e-6
+            corner_radius = max(math.dist(pivot, p) for p in corners)
+            if exact:
+                corner_radius = min(corner_radius, max(math.dist(pivot, p) for p in exact))
+            if certified_axis_radius is not None:
+                corner_radius = min(corner_radius, certified_axis_radius(poses, link, matrix, pivot))
+            radius = corner_radius + (meta.max_topology_tolerance_mm or 0) + 1e-6
             total += 2 * radius * math.sin(math.radians(min(delta, 180.0)) / 2)
     return total
 
@@ -98,63 +137,144 @@ def _clear(m: Measurement) -> bool:
     )
 
 
-def _rank(m: Measurement) -> tuple[bool, bool, float, float, float]:
-    return (
-        not _reliable_failure(m),
-        m.geometry_state != GEOMETRY_OVERLAP,
-        -(m.common_volume_mm3 or 0),
-        m.gap_for_policy_mm if m.gap_for_policy_mm is not None else math.inf,
-        m.q,
-    )
+def _profiles(
+    api: Any,
+    solids: dict[str, Any],
+    meta: dict[str, ImportMetadata],
+    tight_bounds: bool,
+    cache: dict[str, dict[str, Any]] | None,
+) -> dict[str, dict[str, Any] | None]:
+    result: dict[str, dict[str, Any] | None] = {}
+    for key, shape in solids.items():
+        if not tight_bounds or meta[key].bound_method == "conservative_hull":
+            result[key] = None
+            continue
+        if cache is not None and key in cache:
+            result[key] = cache[key]
+            continue
+        profile = curved_reach_profile(api, shape)
+        if cache is not None:
+            cache[key] = profile
+        result[key] = profile
+    return result
+
+
+def _tight_method(meta: ImportMetadata, profile: dict[str, Any] | None) -> str:
+    if meta.bound_method == "conservative_hull":
+        return "conservative_hull"
+    if profile is not None and profile.get("method") == "curved_certified":
+        return "curved_certified"
+    return "aabb_fallback"
 
 
 def _pair(
-    model: Assembly, api: Any, solids: dict[str, Any], meta: dict[str, ImportMetadata], a: str, b: str
+    model: Assembly,
+    api: Any,
+    solids: dict[str, Any],
+    meta: dict[str, ImportMetadata],
+    a: str,
+    b: str,
+    *,
+    tight_bounds: bool = False,
+    profile_cache: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     checks = model.checks
-    precision = _enforce_precision_policy(meta[a], meta[b], checks.numerical_allowance_mm)
+    precision = dict(_enforce_precision_policy(meta[a], meta[b], checks.numerical_allowance_mm))
+    reach = {key: reach_points(api, solids[key], meta[key], tight_bounds) for key in (a, b)}
+    profiles = _profiles(api, solids, meta, tight_bounds, profile_cache)
+    if tight_bounds:
+        methods = {key: _tight_method(meta[key], profiles[key]) for key in (a, b)}
+    else:
+        methods = {key: "conservative_hull" if reach[key] else "aabb_corner" for key in (a, b)}
+    precision["reach_bound_method"] = methods
+    if tight_bounds:
+        precision["reach_bound_fallback"] = {
+            key: profile["fallback"] for key in (a, b) if (profile := profiles[key]) and profile["fallback"]
+        }
     branches = _branches({v.part.id: v for v in model.links}, a, b)
-    samples: dict[float, Measurement] = {}
 
-    def evaluate(t: float) -> Measurement:
-        if t not in samples:
-            poses = model.transforms(t)
-            second = _placed(api, solids[b], poses[b])
-            raw = OcctBackend.query(
-                api,
-                lambda: _placed(api, solids[a], poses[a]),
-                second,
-                t,
-                f"p{len(samples) + 1:05d}",
-                poses[a],
-                min(meta[a].volume_mm3, meta[b].volume_mm3),
+    def evaluate(t: Fraction, ordinal: int) -> Measurement:
+        q = float(t)
+        poses = model.transforms(q)
+        second = _placed(api, solids[b], poses[b])
+        raw = OcctBackend.query(
+            api,
+            lambda: _placed(api, solids[a], poses[a]),
+            second,
+            q,
+            f"p{ordinal:05d}",
+            poses[a],
+            min(meta[a].volume_mm3, meta[b].volume_mm3),
+        )
+        return classify_measurement(raw, checks)
+
+    def bound(lo: Fraction, hi: Fraction, mid_key: Fraction, width: float) -> float:
+        poses = model.transforms(float(mid_key))
+        total = 0.0
+        for k, branch in branches.items():
+            certified = None
+            if tight_bounds and methods[k] == "curved_certified":
+
+                def certified(
+                    mid_poses: dict[str, Matrix4],
+                    link: Link,
+                    tip_matrix: Matrix4,
+                    pivot: Point3,
+                    *,
+                    key: str = k,
+                    tip_meta: ImportMetadata = meta[k],
+                    profile: dict[str, Any] | None = profiles[k],
+                    base_matrix: Matrix4 = poses[k],
+                ) -> float:
+                    if base_matrix != tip_matrix:
+                        return math.inf
+                    motion = link.motion
+                    assert motion is not None
+                    world_axis = _linear_apply(mid_poses[link.part.id], motion.axis)
+                    # Express the world axis line in the tip part's zero frame.
+                    tx, ty, tz = tip_matrix[0][3], tip_matrix[1][3], tip_matrix[2][3]
+                    rel = (pivot[0] - tx, pivot[1] - ty, pivot[2] - tz)
+                    local_origin = _linear_transpose_apply(tip_matrix, rel)
+                    local_axis = _linear_transpose_apply(tip_matrix, world_axis)
+                    detail = certified_reach_radius(
+                        api,
+                        solids[key],
+                        tip_meta.aabb_mm,
+                        local_origin,
+                        local_axis,
+                        profile=profile,
+                    )
+                    return float(detail["bound_mm"])
+
+            total += _bound(
+                branch,
+                meta[k],
+                poses,
+                lo,
+                hi,
+                reach.get(k),
+                certified_axis_radius=certified,
             )
-            samples[t] = classify_measurement(raw, checks)
-        return samples[t]
+        return total
 
-    # Seed every knot and each segment midpoint before spending the adaptive budget.
-    for i in range(2 * model.segments + 1):
-        evaluate(i / 2)
-    queue = deque((float(i), float(i + 1), 0) for i in range(model.segments))
-    leaves = []
-    while queue:
-        lo, hi, depth = queue.popleft()
-        mid = (lo + hi) / 2
-        ends = [samples[lo], samples[hi]]
+    def classify(context: IntervalContext[Measurement]) -> IntervalDecision[dict[str, Any]]:
+        depth = context.depth
+        assert context.lo_sample is not None and context.hi_sample is not None
+        ends = [context.lo_sample, context.hi_sample]
+        center = context.mid_sample
         displacement = None
         lower = None
-        if mid not in samples and len(samples) >= model.max_poses:
-            state = STATUS_FAIL if any(map(_reliable_failure, ends)) else "BUDGET"
+        if center is None:
+            state = STATUS_FAIL if any(map(reliable_failure, ends)) else "BUDGET"
         else:
-            center = evaluate(mid)
             observations = [*ends, center]
-            if any(map(_reliable_failure, observations)):
+            if any(map(reliable_failure, observations)):
                 state = STATUS_FAIL
             elif not all(map(_clear, observations)):
                 state = STATUS_UNRESOLVED
             else:
-                poses = model.transforms(mid)
-                displacement = sum(_bound(branch, meta[k], poses, lo, hi) for k, branch in branches.items())
+                displacement = context.displacement
+                assert displacement is not None
                 gap = center.gap_for_policy_mm
                 assert gap is not None
                 lower = gap - displacement - checks.numerical_allowance_mm
@@ -169,24 +289,37 @@ def _pair(
                 elif depth >= model.max_depth:
                     state = "DEPTH"
                 else:
-                    queue.extend([(lo, mid, depth + 1), (mid, hi, depth + 1)])
-                    continue
-        leaves.append(
+                    return split_interval()
+        return stop_interval(
             {
-                "lo": lo,
-                "hi": hi,
                 "depth": depth,
                 "state": state,
                 "displacement_mm": displacement,
                 "lower_mm": lower,
             }
         )
-    ordered = [samples[t] for t in sorted(samples)]
-    critical = min(ordered, key=_rank)
+
+    # Seed every knot and each segment midpoint before spending the adaptive budget.
+    run = run_adaptive_intervals(
+        [(Fraction(i), Fraction(i + 1)) for i in range(model.segments)],
+        max_depth=model.max_depth,
+        max_evaluations=model.max_poses,
+        evaluate=evaluate,
+        classify=classify,
+        displacement_bound=bound,
+        seeds=(Fraction(i, 2) for i in range(2 * model.segments + 1)),
+        seed_respects_budget=False,
+        guard_float_collisions=False,
+    )
+    leaves = sorted(run.leaves, key=lambda leaf: leaf.lo)
+    intervals = [{"lo": float(leaf.lo), "hi": float(leaf.hi), **leaf.payload} for leaf in leaves]
+    ordered = [run.samples[t] for t in sorted(run.samples)]
+    critical = select_critical(ordered, use_nonoverlap_volume=True)
+    assert critical is not None
     status = (
         STATUS_FAIL
-        if _reliable_failure(critical)
-        else (STATUS_SCREENED if all(x["state"] == STATUS_SCREENED for x in leaves) else STATUS_UNRESOLVED)
+        if reliable_failure(critical)
+        else (STATUS_SCREENED if all(x["state"] == STATUS_SCREENED for x in intervals) else STATUS_UNRESOLVED)
     )
 
     return {
@@ -198,14 +331,19 @@ def _pair(
         "precision": precision,
         "evaluations": len(ordered),
         "samples": [_record(m) for m in ordered],
-        "intervals": sorted(leaves, key=lambda x: x["lo"]),
+        "intervals": intervals,
     }
 
 
 SHORT = "BUDGET_SHORTFALL"
 
 
-def _prepare(model: Assembly) -> tuple[Any, dict[str, Any], dict[str, ImportMetadata], list[dict[str, Any]]]:
+def _prepare(
+    model: Assembly,
+    *,
+    tight_bounds: bool = False,
+    profile_cache: dict[str, dict[str, Any]] | None = None,
+) -> tuple[Any, dict[str, Any], dict[str, ImportMetadata], list[dict[str, Any]]]:
     """Load the fixed parts once so matched-pose evaluation stays cheap."""
     api = _occt()
     solids: dict[str, Any] = {}
@@ -226,8 +364,14 @@ def _prepare(model: Assembly) -> tuple[Any, dict[str, Any], dict[str, ImportMeta
                 "sha256": link.part.digest,
                 "tolerance": asdict(link.tolerance),
                 "aabb_mm": meta[key].aabb_mm,
+                "reach_bound_method": meta[key].bound_method,
             }
         )
+    if tight_bounds:
+        profiles = _profiles(api, solids, meta, True, profile_cache)
+        for entry in links:
+            key = entry["id"]
+            entry["reach_bound_method"] = _tight_method(meta[key], profiles.get(key))
     return api, solids, meta, links
 
 
@@ -266,7 +410,12 @@ def _pair_at(
     return {"t": t, **_record(measurement), "precision": precision}
 
 
-def _stack(branch: list[Link], tip: Link, meta: ImportMetadata) -> list[dict[str, Any]]:
+def _stack(
+    branch: list[Link],
+    tip: Link,
+    meta: ImportMetadata,
+    points: tuple[Point3, ...] | None = None,
+) -> list[dict[str, Any]]:
     """Replace errors root first, leaving downstream coordinates nominal.
 
     Walk backwards to bound reach across every waypoint segment. Rotation
@@ -291,7 +440,13 @@ def _stack(branch: list[Link], tip: Link, meta: ImportMetadata) -> list[dict[str
             radius += max(map(abs, node.values))
             continue
         origin = joint.origin_mm
-        radius += math.dist(pivot, origin) if pivot else max(math.dist(origin, c) for c in corners)
+        if pivot is None:
+            start = max(math.dist(origin, c) for c in corners)
+            if points:
+                start = min(start, max(math.dist(origin, p) for p in points))
+            radius += start
+        else:
+            radius += math.dist(pivot, origin)
         pivot = origin
         if tol.index_deg:
             terms.append(
@@ -321,21 +476,70 @@ def _record(m: Measurement) -> dict[str, Any]:
 
 
 def _assess(
-    model: Assembly, api: Any, solids: dict[str, Any], meta: dict[str, ImportMetadata], a: str, b: str
+    model: Assembly,
+    api: Any,
+    solids: dict[str, Any],
+    meta: dict[str, ImportMetadata],
+    a: str,
+    b: str,
+    *,
+    tight_bounds: bool = False,
+    profile_cache: dict[str, dict[str, Any]] | None = None,
+    thermal_terms: dict[str, dict[str, Any]] | None = None,
+    mount_allowances: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     links = {v.part.id: v for v in model.links}
+    branches = _branches(links, a, b)
+    reach: dict[str, tuple[Point3, ...] | None] = {}
+    for branch in branches.values():
+        for link in branch:
+            key = link.part.id
+            if key not in reach:
+                reach[key] = reach_points(api, solids[key], meta[key], tight_bounds)
     terms = [
-        term for k, branch in _branches(links, a, b).items() for term in _stack(branch, links[k], meta[k])
+        term
+        for k, branch in branches.items()
+        for term in _stack(branch, links[k], meta[k], reach.get(links[k].part.id))
     ]
+    if thermal_terms:
+        for key in (a, b):
+            term = thermal_terms.get(key)
+            if term is not None:
+                terms.append(dict(term))
+    if mount_allowances:
+        for branch in branches.values():
+            for node in branch:
+                if allowance := mount_allowances.get(node.part.id):
+                    terms.append(dict(part=node.part.id, source="thermal_mount", mm=allowance))
     budget = math.fsum(x["mm"] for x in terms)
+    advisory = math.sqrt(math.fsum(x["mm"] * x["mm"] for x in terms))
     target = model.checks.required_gap_mm + budget
     expanded = replace(model, checks=replace(model.checks, required_gap_mm=target))
-    result = _pair(expanded, api, solids, meta, a, b)
+    result = _pair(
+        expanded,
+        api,
+        solids,
+        meta,
+        a,
+        b,
+        tight_bounds=tight_bounds,
+        profile_cache=profile_cache,
+    )
     result["expanded_status"] = result["status"]
     nominal = result["status"]
     failures = []
+    base: dict[str, Any] | None = None
     if budget and nominal != STATUS_SCREENED:
-        base = _pair(model, api, solids, meta, a, b)
+        base = _pair(
+            model,
+            api,
+            solids,
+            meta,
+            a,
+            b,
+            tight_bounds=tight_bounds,
+            profile_cache=profile_cache,
+        )
         nominal = base["status"]
         result["nominal_evidence"] = base
         result["evaluations"] += base["evaluations"]
@@ -361,7 +565,21 @@ def _assess(
             if any(leaf["lo"] <= t <= leaf["hi"] for t in failures):
                 leaf.update(heat=STATUS_FAIL, margin_mm=None)
     margin = min(x["margin_mm"] for x in result["intervals"]) if result["status"] == STATUS_SCREENED else None
-    result.update(nominal_status=nominal, budget_mm=budget, terms=terms, target_mm=target, margin_mm=margin)
+    advisory_target = model.checks.required_gap_mm + advisory
+    evidence = base if base is not None else result
+    advisory_lowers = [x["lower_mm"] for x in evidence["intervals"] if x["lower_mm"] is not None]
+    advisory_margin = min(advisory_lowers) - advisory_target if advisory_lowers else None
+    result.update(
+        nominal_status=nominal,
+        budget_mm=budget,
+        terms=terms,
+        target_mm=target,
+        margin_mm=margin,
+        advisory_rss_mm=advisory,
+        advisory_rss_margin_mm=advisory_margin,
+        advisory_target_mm=advisory_target,
+        advisory_note="RSS is informational only; additive worst-case bounds gate screening.",
+    )
     return result
 
 
@@ -371,14 +589,48 @@ def _verify(assembly: Assembly) -> None:
             raise InputError("STEP content changed after loading the assembly")
 
 
+_WORKER_PROFILES: dict[str, dict[str, Any]] = {}
+
+
+def _init_worker(model: Assembly, tight_bounds: bool = False) -> None:
+    global _WORKER_STATE, _WORKER_PROFILES
+    _WORKER_PROFILES = {}
+    api, solids, meta, _links = _prepare(model, tight_bounds=tight_bounds, profile_cache=_WORKER_PROFILES)
+    _WORKER_STATE = (model, api, solids, meta, tight_bounds)
+
+
+def _worker_pair(task: tuple[str, str]) -> dict[str, Any]:
+    if _WORKER_STATE is None:
+        raise RuntimeError("Assembly worker state was not initialized")
+    model, api, solids, meta, tight_bounds = _WORKER_STATE
+    return _assess(
+        model,
+        api,
+        solids,
+        meta,
+        *task,
+        tight_bounds=tight_bounds,
+        profile_cache=_WORKER_PROFILES,
+    )
+
+
 def analyze_assembly(
-    model: Assembly, *, out: Path | None = None, surface: tuple[str, str] | None = None, level: int = 3
+    model: Assembly,
+    *,
+    out: Path | None = None,
+    surface: tuple[str, str] | None = None,
+    level: int = 3,
+    jobs: int = 1,
+    timeout_s: float | None = None,
+    tight_bounds: bool = False,
 ) -> dict[str, Any]:
     """Check every pair. An optional new folder receives the report and a representative STEP pose."""
     if out is not None:
         out = Path(out).absolute()
         if out.exists() or out.is_symlink():
             raise OutputError("Use a new assembly output directory")
+    validate_jobs(jobs)
+    validate_timeout(timeout_s)
     if surface is not None and (
         len(surface) != 2
         or len(set(surface)) != 2
@@ -388,8 +640,35 @@ def analyze_assembly(
     ):
         raise ConfigError("Supply two distinct assembly IDs and a surface level from 0 to 5")
     _verify(model)
-    api, solids, meta, links = _prepare(model)
-    pairs = [_assess(model, api, solids, meta, a, b) for a, b in combinations(solids, 2)]
+    profile_cache: dict[str, dict[str, Any]] = {}
+    api, solids, meta, links = _prepare(model, tight_bounds=tight_bounds, profile_cache=profile_cache)
+    if not tight_bounds:
+        for entry in links:
+            entry["reach_bound_method"] = "aabb_corner"
+    specs = list(combinations(solids, 2))
+    if jobs > 1 or timeout_s is not None:
+        pairs = parallel_map(
+            _worker_pair,
+            specs,
+            jobs=jobs,
+            initializer=_init_worker,
+            initargs=(model, tight_bounds),
+            timeout_s=timeout_s,
+        )
+    else:
+        pairs = [
+            _assess(
+                model,
+                api,
+                solids,
+                meta,
+                a,
+                b,
+                tight_bounds=tight_bounds,
+                profile_cache=profile_cache,
+            )
+            for a, b in specs
+        ]
     _verify(model)
     count = {
         s: sum(p["status"] == s for p in pairs)
@@ -425,6 +704,10 @@ def analyze_assembly(
         "checks": model.checks.normalized(),
         "segments": model.segments,
         "parts": links,
+        "reach_bounds": {
+            "tight": tight_bounds,
+            "methods": {p["id"]: p["reach_bound_method"] for p in links},
+        },
         "sampling": {"max_depth": model.max_depth, "max_poses_per_pair": model.max_poses},
         "pair_count": len(pairs),
         "counts": count,

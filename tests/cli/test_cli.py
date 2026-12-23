@@ -16,9 +16,9 @@ def check(cfg: Path, out: Path) -> tuple[int, dict]:
 
 def test_version_help_and_doctor() -> None:
     p = run_cli("--version")
-    assert p.returncode == 0 and p.stdout.strip() == "0.1.0rc7"
+    assert p.returncode == 0 and p.stdout.strip() == "0.2.0"
     p = run_cli("--version", "--json")
-    assert json.loads(p.stdout)["version"] == "0.1.0rc7"
+    assert json.loads(p.stdout)["version"] == "0.2.0"
     for command in ("doctor", "example", "validate", "check", "pose"):
         h = run_cli(command, "--help")
         assert h.returncode == 0, command
@@ -27,6 +27,24 @@ def test_version_help_and_doctor() -> None:
     doc = json.loads(d.stdout)
     assert doc["backend"]["version"] == "8.0.1.1.0"
     assert doc["self_test"]["passed"] is True
+
+
+def test_shutter_example(tmp_path: Path) -> None:
+    folder = tmp_path / "installed example"
+    result = run_cli("example", "shutter", "--out", str(folder), "--json")
+    assert result.returncode == 0, result.stderr
+    expected = {
+        "StageBase.step",
+        "ApertureGuard.step",
+        "ShutterShaft.step",
+        "ShutterBlade.step",
+        "al6061_seizure.yaml",
+        "ti64_invar_screened.yaml",
+        "README.md",
+    }
+    assert set(json.loads(result.stdout)["files"]) == {p.name for p in folder.iterdir()} == expected
+    assert all((folder / name).stat().st_size for name in expected)
+    assert run_cli("example", "shutter", "--out", str(folder)).returncode == 2
 
 
 def test_example_and_validate(examples: dict[str, Path]) -> None:

@@ -13,6 +13,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  action-smoke:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./
+        id: local
+        with:
+          package-spec: '.'
+          command: check
+          manifest: tests/fixtures/freecad-1.1.4/control.yaml
+      - shell: bash
+        env:
+          VERDICT: ${{ steps.local.outputs.status }}
+          CODE: ${{ steps.local.outputs.exit-code }}
+          REPORT: ${{ steps.local.outputs.report-dir }}
+        run: |
+          test "$VERDICT" = SCREENED_UNDER_ASSUMPTIONS
+          test "$CODE" = 0
+          test -s "$REPORT/result.json"
+
   pure:
     name: pure functions (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -63,6 +88,50 @@ jobs:
       - name: Real-world clevis benchmark (fixed passes, original fails)
         run: python scripts/realworld_gate.py
 
+  browsers:
+    name: Offline reports (Chromium and WebKit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Install browser test tools
+        run: |
+          python -m pip install .
+          npm install --no-save --no-package-lock playwright@1.66.0
+          npx playwright install --with-deps chromium webkit
+      - name: Generate fresh positive and negative cases
+        run: |
+          set -euo pipefail
+          expect_failure() {
+            local rc=0
+            sweepgauge "$@" || rc=$?
+            test "$rc" = 1
+          }
+          sweepgauge example rocker --out rocker
+          sweepgauge view rocker/check.yaml --compare rocker/revised.yaml --frames 65 --out motion.html
+          sweepgauge example cell --out cell
+          expect_failure assembly cell/check.yaml --out cell-risk
+          expect_failure assembly cell/check.yaml --surface Gate Tool --level 1 --out field
+          sweepgauge example shutter --out shutter
+          expect_failure thermal shutter/al6061_seizure.yaml --tight-bounds --out hot-al
+          sweepgauge thermal shutter/ti64_invar_screened.yaml --tight-bounds --out hot-ti
+      - name: Exercise offline interactions and downloads in both engines
+        run: |
+          set -euo pipefail
+          for engine in chromium webkit; do
+            exe=$(node -p "require('playwright').$engine.executablePath()")
+            node scripts/test_viewer.cjs playwright "$exe" "$engine" motion.html "viewer-$engine"
+            node scripts/test_assembly.cjs playwright "$exe" "$engine" cell-risk/report.html
+            node scripts/test_assembly.cjs playwright "$exe" "$engine" field/report.html
+            node scripts/test_k14_form.cjs playwright "$exe" "$engine" "form-$engine"
+            node scripts/test_thermal_report.cjs playwright "$exe" "$engine" hot-al/thermal.html hot-ti/thermal.html screenshots
+          done
+
   packaging:
     name: static checks and build
     runs-on: ubuntu-latest
@@ -75,14 +144,16 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -e ".[dev]"
-      - run: python -m ruff check src tests scripts benchmarks/k14 benchmarks/realworld
-      - run: python -m ruff format --check src tests scripts benchmarks/k14 benchmarks/realworld
+      - run: python -m ruff check src tests scripts benchmarks/k14 benchmarks/realworld benchmarks/materials
+      - run: python -m ruff format --check src tests scripts benchmarks/k14 benchmarks/realworld benchmarks/materials
       - run: python -m mypy src/sweepgauge
       - run: python -m build
       - run: python -m pip install "twine>=6,<7"
       - run: python -m twine check --strict dist/*
       - name: Check package contents, licensing and public source links
         run: python scripts/release.py audit dist
+      - name: Build and smoke test the source archive in isolation
+        run: python scripts/sdist_smoke.py dist/*.tar.gz
       - name: Smoke test the exact wheel in an isolated directory
         shell: bash
         run: |

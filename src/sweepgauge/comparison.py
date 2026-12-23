@@ -6,25 +6,15 @@ import hashlib
 import math
 from typing import Any
 
-from .analysis import STATUS_FAIL, STATUS_SCREENED, TOOL_VERSION, Result, _reliable_failure, analyze
+from .adaptive import select_critical
+from .analysis import STATUS_FAIL, STATUS_SCREENED, TOOL_VERSION, Result, analyze
 from .errors import InputError
-from .model import GEOMETRY_OVERLAP, THRESHOLD_ABOVE, Config, Measurement, classify_measurement
+from .model import THRESHOLD_ABOVE, Config, Measurement, classify_measurement, reliable_failure
 
 
 def _critical(result: Result) -> Measurement | None:
-    # Prefer the largest measured overlap, then a threshold violation, then a tight approach.
-    valid = [m for m in result.samples if m.query_ok and m.trust_distance and m.gap_for_policy_mm is not None]
-    return min(
-        valid,
-        key=lambda m: (
-            m.geometry_state != GEOMETRY_OVERLAP,
-            not _reliable_failure(m),
-            -(m.common_volume_mm3 or 0.0) if m.geometry_state == GEOMETRY_OVERLAP else 0.0,
-            m.gap_for_policy_mm or 0.0,
-            m.q,
-        ),
-        default=None,
-    )
+    valid = (m for m in result.samples if m.query_ok and m.trust_distance and m.gap_for_policy_mm is not None)
+    return select_critical(valid)
 
 
 def _summary(r: Result) -> dict[str, Any]:
@@ -106,7 +96,7 @@ def compare(baseline: Config, candidate: Config, *, reserve_mm: float = 0.0) -> 
         )
         if extra_b and new["lower_estimate_mm"] is not None and right["gap_mm"] is not None:
             conflict |= right["gap_mm"] + candidate.checks.numerical_allowance_mm < new["lower_estimate_mm"]
-        replay_failed |= _reliable_failure(b)
+        replay_failed |= reliable_failure(b)
         replay_unknown |= (
             not b.query_ok
             or not b.trust_distance

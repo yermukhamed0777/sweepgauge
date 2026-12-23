@@ -6,8 +6,8 @@ Use CPython 3.12. From the source root, run the following with [uv](https://docs
 uv sync --locked --extra dev
 uv run --locked --extra dev python -m sweepgauge doctor --json
 uv run --locked --extra dev pytest -q
-uv run --locked --extra dev ruff check src tests scripts benchmarks/k14
-uv run --locked --extra dev ruff format --check src tests scripts benchmarks/k14
+uv run --locked --extra dev ruff check src tests scripts benchmarks/k14 benchmarks/realworld benchmarks/materials
+uv run --locked --extra dev ruff format --check src tests scripts benchmarks/k14 benchmarks/realworld benchmarks/materials
 uv run --locked --extra dev mypy src/sweepgauge
 ```
 

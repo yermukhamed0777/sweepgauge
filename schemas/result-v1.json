@@ -50,8 +50,33 @@
     "policy": {
       "type": "object",
       "required": [
-        "required_gap_mm",
         "numerical_allowance_mm"
+      ],
+      "properties": {
+        "required_gap_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "min_clearance_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "numerical_allowance_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "required_gap_mm"
+          ]
+        },
+        {
+          "required": [
+            "min_clearance_mm"
+          ]
+        }
       ]
     },
     "motion_frame": {

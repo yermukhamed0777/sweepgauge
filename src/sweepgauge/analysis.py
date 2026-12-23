@@ -11,7 +11,6 @@ from typing import Any, cast
 from ._version import __version__
 from .errors import Diagnostic, PlannerError
 from .model import (
-    GEOMETRY_OVERLAP,
     LEAF_SCREENED,
     LEAF_UNRESOLVED,
     LEAF_UNSCREENED_UNIFORM,
@@ -24,6 +23,8 @@ from .model import (
     Measurement,
     RawMeasurement,
     classify_measurement,
+    positive_overlap,
+    reliable_failure,
     sanitize,
 )
 from .sampling import run_sweep
@@ -71,7 +72,7 @@ class Result:
             "inputs": self.inputs,
             "model_assumptions": self._assumptions(),
             "policy": {
-                "required_gap_mm": self.config.checks.required_gap_mm,
+                self.config.checks.clearance_key: self.config.checks.required_gap_mm,
                 "numerical_allowance_mm": self.config.checks.numerical_allowance_mm,
                 "contact_band_mm": self.config.checks.contact_band_mm,
                 "volume_tolerance_mm3": self.config.checks.volume_tolerance_mm3,
@@ -123,7 +124,28 @@ class Result:
         }
         if motion.kind == "revolute":
             a["enclosing_radius_mm"] = self.backend.get("enclosing_radius_mm")
-            a["radius_source"] = "tolerance-expanded AABB corners at q=0, cross-product bound"
+            method = self.backend.get("reach_bound_method")
+            if method == "conservative_hull":
+                a["radius_source"] = (
+                    "tolerance-padded convex hull of exact linear/planar B-Rep vertices at q=0, "
+                    "cross-product bound"
+                )
+            elif method == "curved_certified":
+                a["radius_source"] = (
+                    "tolerance-padded certified curved B-Rep mesh and analytic surface reach bound "
+                    "at q=0, cross-product bound"
+                )
+                if self.backend.get("reach_bound_fallback"):
+                    a["radius_fallback"] = self.backend["reach_bound_fallback"]
+            elif method == "aabb_fallback":
+                a["radius_source"] = (
+                    "tolerance-expanded AABB corners at q=0, cross-product bound "
+                    "(curved certification fell back to aabb_fallback)"
+                )
+                if self.backend.get("reach_bound_fallback"):
+                    a["radius_fallback"] = self.backend["reach_bound_fallback"]
+            else:
+                a["radius_source"] = "tolerance-expanded AABB corners at q=0, cross-product bound"
         precision = self.backend.get("precision")
         if precision:
             a["precision_compatibility_policy"] = {
@@ -140,23 +162,6 @@ class Result:
         return cast(dict[str, Any], sanitize(self.normalized()))
 
 
-def _reliable_failure(m: Measurement) -> bool:
-    return bool(
-        m.query_ok
-        and m.trust_distance
-        and (m.threshold_state == THRESHOLD_BELOW or m.geometry_state == GEOMETRY_OVERLAP)
-    )
-
-
-def _positive_overlap(m: Measurement, config: Config) -> bool:
-    return bool(
-        m.query_ok
-        and m.common_volume_mm3 is not None
-        and m.common_volume_mm3 > config.checks.volume_tolerance_mm3
-        and m.geometry_state == GEOMETRY_OVERLAP
-    )
-
-
 def _input_dict(prepared: Any) -> dict[str, Any]:
     return {
         "moving": sanitize(prepared.moving),
@@ -166,12 +171,13 @@ def _input_dict(prepared: Any) -> dict[str, Any]:
     }
 
 
-def analyze(config: Config, backend: Any | None = None) -> Result:
+def analyze(config: Config, backend: Any | None = None, *, tight_bounds: bool = False) -> Result:
     """Run the configured check. Inject ``backend`` to substitute a test double."""
     if backend is None:
         from .geometry.occt import OcctBackend, backend_version
 
-        backend = OcctBackend()
+        backend = OcctBackend(tight_bounds=tight_bounds)
+
         kernel = {
             "distribution": "cadquery-ocp-novtk",
             "version": backend_version(),
@@ -197,12 +203,21 @@ def analyze(config: Config, backend: Any | None = None) -> Result:
 
     radius = prepared.radius_mm
     kernel["enclosing_radius_mm"] = radius
+    kernel["reach_bound_method"] = (
+        native.get("reach_bound_method", "aabb_corner") if isinstance(native, dict) else "aabb_corner"
+    )
+    if tight_bounds:
+        detail = native.get("reach_bound_detail") if isinstance(native, dict) else None
+        kernel["reach_bound_fallback"] = detail.get("fallback") if isinstance(detail, dict) else None
+        if isinstance(detail, dict):
+            kernel["reach_bound_faces"] = detail.get("faces")
+            kernel["reach_bound_max_face_margin_mm"] = detail.get("max_face_margin_mm")
     sweep = run_sweep(config, measure, radius)
     samples = tuple(sweep.samples[q] for q in sorted(sweep.samples))
     leaves = tuple(sorted(sweep.leaves, key=lambda leaf: leaf.lo))
 
-    failures = [m for m in samples if _reliable_failure(m)]
-    overlaps = [m for m in samples if _positive_overlap(m, config)]
+    failures = [m for m in samples if reliable_failure(m)]
+    overlaps = [m for m in samples if positive_overlap(m, config.checks)]
     trusted = [m for m in samples if m.trust_distance and m.gap_for_policy_mm is not None]
     min_gap: float | None = None
     min_sample: Measurement | None = None

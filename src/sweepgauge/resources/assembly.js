@@ -6,6 +6,11 @@ const label=s=>s==="SCREENED_UNDER_ASSUMPTIONS"?"Screened under assumptions":s;
 const tag=(el,s)=>{el.className="tag "+s; el.textContent=label(s)};
 const el=(type,parent,text)=>{const node=document.createElement(type);node.textContent=text;parent.appendChild(node);return node};
 const priority={FAIL:0,BUDGET_SHORTFALL:0.5,UNRESOLVED:1,SCREENED_UNDER_ASSUMPTIONS:2};
+function heatColor(gap,target,ramp){
+ const raw=target>0?gap/target:(gap>0?2:0);
+ const k=Number.isFinite(raw)?Math.min(2,Math.max(0,raw)):0,j=k>=1?1:0;
+ return ramp[j].map((n,h)=>n+(ramp[j+1][h]-n)*(k-j));
+}
 pairs.sort((a,b)=>priority[a.status]-priority[b.status]);
 let selected=pairs.find(p=>p.a===rep.pair[0]&&p.b===rep.pair[1]), yaw=-.88,pitch=.68,zoom=1,isolated=false,timer;
 $("name").textContent=data.name;
@@ -59,10 +64,7 @@ function draw(){
    const l=Math.hypot(nx,ny,nz)||1,shade=.54+.45*Math.abs((.25*nx-.52*ny+.81*nz)/l);
    const ramp=[[245,61,65],[255,219,95],[50,172,250]];
    let base=[[164,193,220],[103,242,215],[255,167,106]][key];
-   if(active){
-    const k=Math.min(2,mesh.samples[i/3].gap_mm/layer.target_mm),j=k>=1?1:0;
-    base=ramp[j].map((n,h)=>n+(ramp[j+1][h]-n)*(k-j));
-   }
+   if(active)base=heatColor(mesh.samples[i/3].gap_mm,layer.target_mm,ramp);
    const col=base.map(n=>Math.round(n*(active?1:shade)));
    faces.push([p[2]+q[2]+r[2],p,q,r,"rgb("+col.join(",")+")"]);
   }
@@ -89,7 +91,8 @@ function jump(){stop();$("time").value=frames.findIndex(f=>f.t===selected.critic
 const cells=[];
 function paint(btn,state,margin){
  const screened=state==="SCREENED_UNDER_ASSUMPTIONS";
- btn.style.background=screened?("hsl(163 53% "+(92-34*Math.min(1,margin/data.checks.required_gap_mm))+"%)"):
+ const required=data.checks.required_gap_mm,ratio=required>0?margin/required:(margin>0?1:0);
+ btn.style.background=screened?("hsl(163 53% "+(92-34*Math.min(1,Number.isFinite(ratio)?ratio:1))+"%)"):
    state==="FAIL"?"#ffaba5":state==="BUDGET_SHORTFALL"?"#ffdb88":"#dce3ea";
  btn.textContent=screened?fmt(margin):state==="FAIL"?"F":state==="BUDGET_SHORTFALL"?"S":"?";
 }

@@ -32,6 +32,15 @@ def test_missing_rotation_bound_and_overflow():
         Tolerances(1e308, 1e308, 0).budget(None)
 
 
+def test_advisory_rss_formula_and_additive_upper_bound():
+    for bounds, radius in ((Tolerances(0.4, 0.4, 0.3), None), (Tolerances(0.1, 0.2, 0.3, 60), 30)):
+        budget = bounds.budget(radius)
+        terms = [budget[key] for key in ("moving", "fixed", "placement", "index")]
+        expected = math.sqrt(sum(value * value for value in terms))
+        assert budget["advisory_rss_mm"] == pytest.approx(expected)
+        assert budget["advisory_rss_mm"] <= budget["total"] + 1e-12
+
+
 @pytest.mark.parametrize("axes", [[], [(0, 0, 0)], [(1, math.nan, 2)], [(1, 2)]])
 def test_invalid_directions(axes):
     with pytest.raises(InputError):

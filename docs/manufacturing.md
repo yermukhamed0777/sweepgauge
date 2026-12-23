@@ -10,12 +10,13 @@ Start with a validated SweepGauge v1 pair in a common millimetre world frame. In
 | `--fixed-mm` | Corresponding bound on the fixed part, in mm |
 | `--placement-mm` | Upper bound on relative assembly translation magnitude across travel, in mm |
 | `--index-deg` | Maximum absolute rotary coordinate error about the configured axis, from 0 through 180 degrees. Defaults to zero. |
+| `--tight-bounds` | Optional `check`/`tolerance` flag: use exact polyhedral vertices and conservative curved reach with AABB fallback. Defaults to off. |
 
 Use nonnegative bounds. Enter zero explicitly for any omitted linear effect. Supply one-sided maximum displacements from nominal. A dimension range, diameter tolerance, standard deviation or general drawing callout needs a geometry-specific conversion before use. For simultaneous orthogonal translation bounds X, Y, Z, a conservative magnitude is `sqrt(X² + Y² + Z²)`. Include an effect only once. Do not infer these inputs from STEP precision metadata.
 
 ## Calculation and decision
 
-Assume that at every pose, each point of actual material lies within its declared displacement of some nominal material point. If a rotary indexing error has magnitude at most θ, the additional point displacement is bounded by the chord of a circle at the enclosing radius R. The axis is fixed. R comes from the tolerance-expanded bounding box of the moving solid.
+Assume that at every pose, each point of actual material lies within its declared displacement of some nominal material point. If a rotary indexing error has magnitude at most θ, the additional point displacement is bounded by the chord of a circle at the enclosing radius R. The axis is fixed. R comes from the tolerance-expanded bounding box by default. Use `tight_bounds=True` in `analyze`/`tolerance` for [tighter bounds](mathematics.md). `optimize` keeps its existing box-bound search behaviour.
 
 ```text
 index loss = 2 R sin(π θ / 360)                     [θ in degrees]
@@ -25,6 +26,8 @@ margin = minimum screened leaf lower estimate − target
 ```
 
 The triangle inequality bounds the possible loss of separation by B. A positive screened margin is conditional on those displacement bounds, rigid motion and the kernel assumptions. The planner already subtracts the numerical allowance from each interval estimate. The stack does not subtract it again. The expanded target gets its own sweep so marginal intervals can subdivide further. A zero stack reuses the nominal sweep.
+
+`contributions_mm` also reports `advisory_rss_mm = sqrt(moving² + fixed² + placement² + index²)`. The top-level JSON adds `advisory_rss_mm` and `advisory_rss_margin_mm` (minimum nominal leaf lower estimate minus the gap and RSS target) when nominal screening exists. These are informational summaries of an independent-error assumption. They are never used for `status`, `exit_code` or `BUDGET_SHORTFALL`: a positive RSS margin with a negative worst-case margin still fails to screen.
 
 | Tolerance result | Exit | Interpretation |
 |---|---|---|

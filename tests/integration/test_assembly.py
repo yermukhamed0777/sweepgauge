@@ -64,6 +64,22 @@ def test_cli_revision_and_partitions(cell, tmp_path):
         assert all(leaf["lower_mm"] > 0.5 for leaf in leaves)
 
 
+def test_parallel_assembly_matches_serial(cell):
+    from sweepgauge import ConfigError
+
+    model = load_assembly(cell / "check.yaml")
+    serial = analyze_assembly(model)
+    parallel = analyze_assembly(model, jobs=2)
+    assert parallel == serial
+    timed = analyze_assembly(model, jobs=2, timeout_s=60)
+    assert timed == serial
+    single_timed = analyze_assembly(model, jobs=1, timeout_s=60)
+    assert single_timed == serial
+    for kwargs in ({"jobs": 0}, {"timeout_s": 0}, {"timeout_s": float("nan")}):
+        with pytest.raises(ConfigError):
+            analyze_assembly(model, **kwargs)
+
+
 def test_budget_and_simultaneous_failures(cell):
     a = load_assembly(cell / "check.yaml")
     limited = analyze_assembly(replace(a, max_poses=3))
@@ -207,8 +223,13 @@ def test_surface_matches_analytic_boxes(cell, tmp_path):
     field = doc["surface"]
     assert field["t"] == 0.5
     for k, lo, hi in [("Gate", (-1, 20, 6), (1, 24, 8)), ("Tool", (0, 20, 6), (4, 28, 8))]:
-        samples = field["fields"][k]["samples"]
+        mesh = field["fields"][k]
+        samples = mesh["samples"]
         assert len(samples) == 192
+        # Shared vertices keep triangle indices and per-triangle samples aligned.
+        assert len(mesh["t"]) == 3 * len(samples)
+        assert all(0 <= index < len(mesh["v"]) // 3 for index in mesh["t"])
+        assert len(mesh["v"]) // 3 < 3 * len(samples)
         for pt in samples:
             expected = math.hypot(
                 *(max(a - x, 0, x - b) for a, x, b in zip(lo, pt["xyz_mm"], hi, strict=True))
@@ -221,7 +242,7 @@ def test_surface_matches_analytic_boxes(cell, tmp_path):
 
 
 def test_stochastic_material_reference(cell, tmp_path):
-    from sweepgauge import simulate
+    from sweepgauge import ConfigError, simulate
 
     raw = yaml.safe_load((cell / "toleranced.yaml").read_text())
     raw["parts"] = [
@@ -238,6 +259,14 @@ def test_stochastic_material_reference(cell, tmp_path):
         assert (row["status"] == "FAIL") == (total > 1.5)
     assert 0.3 < doc["failure_fraction"] < 0.7
     assert doc["pairs"][0]["counts"] == doc["counts"]
+    parallel = simulate(model, samples=64, seed=21, out=tmp_path / "sim-par", jobs=2, timeout_s=60)
+    assert parallel == doc
+    single_timed = simulate(
+        model, samples=64, seed=21, out=tmp_path / "sim-single-timed", jobs=1, timeout_s=60
+    )
+    assert single_timed == doc
+    with pytest.raises(ConfigError):
+        simulate(model, samples=1, seed=21, out=tmp_path / "sim-bad", timeout_s=-1)
     with pytest.raises(OutputError):
         simulate(model, samples=1, seed=21, out=tmp_path / "sim")
 

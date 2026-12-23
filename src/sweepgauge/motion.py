@@ -103,20 +103,31 @@ def pose_key(q: float) -> Fraction:
 
 
 def enclosing_radius(
-    bounds: tuple[float, float, float, float, float, float], origin: Point3, u: Point3
+    bounds: tuple[float, float, float, float, float, float],
+    origin: Point3,
+    u: Point3,
+    *,
+    points: tuple[Point3, ...] | None = None,
+    padding: float = 0.0,
 ) -> float:
-    """Max perpendicular distance of any AABB corner from the rotation axis.
+    """Conservative enclosing radius around an axis through ``origin``.
 
     The AABB encloses the solid and the norm of a cross product is convex on a
-    convex box, so the corner maximum bounds every point of the solid.
+    convex box, so the corner maximum bounds every point of the solid. Callers
+    may supply exact enclosing points instead (for example polyhedral vertices
+    whose convex hull contains the solid). The smaller result is still a bound,
+    and ``padding`` covers kernel tolerance and numerical slack.
     """
     xmin, ymin, zmin, xmax, ymax, zmax = bounds
-    best = 0.0
+    corner = 0.0
     for x in (xmin, xmax):
         for y in (ymin, ymax):
             for z in (zmin, zmax):
-                best = max(best, norm(cross(sub((x, y, z), origin), u)))
-    return best
+                corner = max(corner, norm(cross(sub((x, y, z), origin), u)))
+    if points:
+        exact = max(norm(cross(sub(p, origin), u)) for p in points)
+        return min(corner, exact) + padding
+    return corner + padding
 
 
 def displacement_bound(motion: MotionConfig, radius_mm: float | None, width: float) -> float | None:
@@ -130,6 +141,9 @@ def displacement_bound(motion: MotionConfig, radius_mm: float | None, width: flo
     if radius_mm is None:
         return None
     w = radians(abs(width))
-    if w > 2.0 * 3.141592653589793 + 1e-12:
-        return None
+    # The greatest chord over any angular deviation up to the half-span
+    # alpha = w/2 occurs at min(alpha, pi). For widths beyond one full turn
+    # the diameter 2*R is the exact worst-case chord.
+    if w >= 2.0 * 3.141592653589793:
+        return 2.0 * radius_mm
     return 2.0 * radius_mm * sin(w / 4.0)

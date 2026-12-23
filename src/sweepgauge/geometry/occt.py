@@ -13,7 +13,7 @@ from typing import Any
 
 from ..errors import BackendUnavailableError, InputError
 from ..model import Config, PartRef, RawMeasurement, WitnessPoint
-from ..motion import Matrix4, enclosing_radius, pose_matrix, scale
+from ..motion import Matrix4, Point3, enclosing_radius, pose_matrix, scale
 from .protocol import ImportMetadata, PreparedGeometry
 
 OCP_DISTRIBUTION = "cadquery-ocp-novtk"
@@ -78,32 +78,44 @@ def _occt() -> Any:
     """Return the native API surface used by this adapter, imported lazily."""
     require_available()
     from OCP.Bnd import Bnd_Box
-    from OCP.BRep import BRep_Tool
+    from OCP.BRep import BRep_Builder, BRep_Tool
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
     from OCP.BRepBndLib import BRepBndLib
-    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex, BRepBuilderAPI_Transform
     from OCP.BRepCheck import BRepCheck_Analyzer
     from OCP.BRepExtrema import BRepExtrema_DistShapeShape
     from OCP.BRepGProp import BRepGProp
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
     from OCP.collections import Sequence_TCollection_AsciiString
     from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
     from OCP.GProp import GProp_GProps
     from OCP.IFSelect import IFSelect_RetDone
     from OCP.ShapeAnalysis import ShapeAnalysis_ShapeTolerance
     from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
-    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_SHAPE, TopAbs_SOLID, TopAbs_VERTEX
+    from OCP.TopAbs import (
+        TopAbs_EDGE,
+        TopAbs_FACE,
+        TopAbs_REVERSED,
+        TopAbs_SHAPE,
+        TopAbs_SOLID,
+        TopAbs_VERTEX,
+    )
     from OCP.TopExp import TopExp_Explorer
-    from OCP.TopoDS import TopoDS
+    from OCP.TopLoc import TopLoc_Location
+    from OCP.TopoDS import TopoDS, TopoDS_Compound
 
     return {
         "Bnd_Box": Bnd_Box,
+        "BRep_Builder": BRep_Builder,
         "BRep_Tool": BRep_Tool,
         "BRepAlgoAPI_Common": BRepAlgoAPI_Common,
         "BRepBndLib": BRepBndLib,
+        "BRepBuilderAPI_MakeVertex": BRepBuilderAPI_MakeVertex,
         "BRepBuilderAPI_Transform": BRepBuilderAPI_Transform,
         "BRepCheck_Analyzer": BRepCheck_Analyzer,
         "BRepExtrema_DistShapeShape": BRepExtrema_DistShapeShape,
         "BRepGProp": BRepGProp,
+        "BRepMesh_IncrementalMesh": BRepMesh_IncrementalMesh,
         "GProp_GProps": GProp_GProps,
         "IFSelect_RetDone": IFSelect_RetDone,
         "STEPControl_AsIs": STEPControl_AsIs,
@@ -111,12 +123,15 @@ def _occt() -> Any:
         "STEPControl_Writer": STEPControl_Writer,
         "TopAbs_EDGE": TopAbs_EDGE,
         "TopAbs_FACE": TopAbs_FACE,
+        "TopAbs_REVERSED": TopAbs_REVERSED,
         "TopAbs_SOLID": TopAbs_SOLID,
         "TopAbs_VERTEX": TopAbs_VERTEX,
         "TopAbs_SHAPE": TopAbs_SHAPE,
         "TopExp_Explorer": TopExp_Explorer,
+        "TopLoc_Location": TopLoc_Location,
         "ShapeAnalysis_ShapeTolerance": ShapeAnalysis_ShapeTolerance,
         "TopoDS": TopoDS,
+        "TopoDS_Compound": TopoDS_Compound,
         "Sequence_TCollection_AsciiString": Sequence_TCollection_AsciiString,
         "gp_Ax1": gp_Ax1,
         "gp_Dir": gp_Dir,
@@ -133,6 +148,279 @@ def _count_subshapes(shape: Any, kind: Any, OCP: Any) -> int:
         count += 1
         ex.Next()
     return count
+
+
+def _polyhedral_reach_points(shape: Any, api: dict[str, Any]) -> tuple[Point3, ...] | None:
+    """Exact vertices when every face is planar and every edge is a line.
+
+    A planar-faced solid is contained in the convex hull of its vertices, and
+    distance from a point to a fixed pivot is convex, so the vertex maximum is a
+    conservative radius. Curved faces do not satisfy that premise and return
+    None, leaving the AABB-corner fallback in force.
+    """
+    from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_Line, GeomAbs_Plane
+
+    try:
+        for kind, cast, adaptor, expected in (
+            (api["TopAbs_FACE"], api["TopoDS"].Face, BRepAdaptor_Surface, GeomAbs_Plane),
+            (api["TopAbs_EDGE"], api["TopoDS"].Edge, BRepAdaptor_Curve, GeomAbs_Line),
+        ):
+            explorer = api["TopExp_Explorer"](shape, kind)
+            while explorer.More():
+                if adaptor(cast(explorer.Current())).GetType() != expected:
+                    return None
+                explorer.Next()
+        points: dict[tuple[float, float, float], Point3] = {}
+        explorer = api["TopExp_Explorer"](shape, api["TopAbs_VERTEX"])
+        while explorer.More():
+            p = api["BRep_Tool"].Pnt_s(api["TopoDS"].Vertex(explorer.Current()))
+            key = (round(p.X(), 12), round(p.Y(), 12), round(p.Z(), 12))
+            points[key] = (p.X(), p.Y(), p.Z())
+            explorer.Next()
+    except Exception:
+        return None
+    return tuple(points.values()) if points else None
+
+
+def reach_points(
+    api: dict[str, Any], shape: Any, meta: ImportMetadata, enabled: bool
+) -> tuple[Point3, ...] | None:
+    """Return exact enclosing points only for polyhedral solids and opt-in use."""
+    if not enabled or meta.bound_method != "conservative_hull":
+        return None
+    return _polyhedral_reach_points(shape, api)
+
+
+MESH_DEFLECTION_MM = 0.01
+MESH_ANGULAR_DEFLECTION_RAD = 0.1
+CURVED_DEFLECTION_SAFETY = 1.05
+
+
+def _face_vertex_tolerance(face: Any, api: dict[str, Any]) -> float:
+    max_tol = 0.0
+    explorer = api["TopExp_Explorer"](face, api["TopAbs_VERTEX"])
+    while explorer.More():
+        value = float(api["BRep_Tool"].Tolerance_s(api["TopoDS"].Vertex(explorer.Current())))
+        if not math.isfinite(value) or value < 0.0:
+            raise ValueError("invalid face vertex tolerance")
+        max_tol = max(max_tol, value)
+        explorer.Next()
+    return max_tol
+
+
+def _box_corners(box: Any) -> tuple[Point3, ...]:
+    if box.IsVoid() or box.IsOpen():
+        raise ValueError("unbounded fallback box")
+    xmin, xmax = float(box.GetXMin()), float(box.GetXMax())
+    ymin, ymax = float(box.GetYMin()), float(box.GetYMax())
+    zmin, zmax = float(box.GetZMin()), float(box.GetZMax())
+    values = (xmin, xmax, ymin, ymax, zmin, zmax)
+    if not all(math.isfinite(v) for v in values) or not (xmin <= xmax and ymin <= ymax and zmin <= zmax):
+        raise ValueError("invalid fallback box")
+    return tuple((x, y, z) for x in (xmin, xmax) for y in (ymin, ymax) for z in (zmin, zmax))
+
+
+def _face_enclosure(api: dict[str, Any], face: Any, surface: Any) -> list[tuple[Point3, float]]:
+    """Balls whose convex hull encloses the face independently of mesh quality."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.GeomAbs import (
+        GeomAbs_Circle,
+        GeomAbs_Cone,
+        GeomAbs_Cylinder,
+        GeomAbs_Line,
+        GeomAbs_Plane,
+        GeomAbs_Sphere,
+        GeomAbs_Torus,
+    )
+
+    balls: list[tuple[Point3, float]] = []
+
+    def add(center: Any, radius: float = 0.0) -> None:
+        point = (center.X(), center.Y(), center.Z())
+        if not all(math.isfinite(x) for x in (*point, radius)) or radius < 0:
+            raise ValueError("invalid analytic enclosure")
+        balls.append((point, radius))
+
+    kind = surface.GetType()
+    if kind == GeomAbs_Plane:
+        edges = api["TopExp_Explorer"](face, api["TopAbs_EDGE"])
+        while edges.More():
+            curve = BRepAdaptor_Curve(api["TopoDS"].Edge(edges.Current()))
+            if curve.GetType() == GeomAbs_Line:
+                add(curve.Value(curve.FirstParameter()))
+                add(curve.Value(curve.LastParameter()))
+            elif curve.GetType() == GeomAbs_Circle:
+                circle = curve.Circle()
+                add(circle.Location(), circle.Radius())
+            else:
+                raise ValueError("unsupported trim")
+            edges.Next()
+    elif kind in (GeomAbs_Cylinder, GeomAbs_Cone):
+        # At fixed u the generator is a line segment between the end circles.
+        for v in (surface.FirstVParameter(), surface.LastVParameter()):
+            p, q = surface.Value(0.0, v), surface.Value(math.pi, v)
+            center = api["gp_Pnt"](*((x + y) / 2 for x, y in zip(p.Coord(), q.Coord(), strict=True)))
+            add(center, p.Distance(q) / 2)
+    elif kind == GeomAbs_Sphere:
+        sphere = surface.Sphere()
+        add(sphere.Location(), sphere.Radius())
+    elif kind == GeomAbs_Torus:
+        torus = surface.Torus()
+        add(torus.Location(), torus.MajorRadius() + torus.MinorRadius())
+    if not balls:
+        raise ValueError("missing analytic enclosure")
+    return balls
+
+
+def curved_reach_profile(api: dict[str, Any], shape: Any) -> dict[str, Any]:
+    """Mesh a curved solid once and retain per-face certified radial evidence."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Cylinder, GeomAbs_Plane, GeomAbs_Sphere, GeomAbs_Torus
+
+    profile: dict[str, Any] = {
+        "method": "aabb_fallback",
+        "fallback": None,
+        "faces": 0,
+        "face_data": (),
+    }
+    try:
+        faces = []
+        explorer = api["TopExp_Explorer"](shape, api["TopAbs_FACE"])
+        while explorer.More():
+            faces.append(api["TopoDS"].Face(explorer.Current()))
+            explorer.Next()
+        if not faces:
+            profile["fallback"] = "no_faces"
+            return profile
+        mesh = api["BRepMesh_IncrementalMesh"](
+            shape, MESH_DEFLECTION_MM, False, MESH_ANGULAR_DEFLECTION_RAD, True
+        )
+        is_done = getattr(mesh, "IsDone", None)
+        if callable(is_done) and not is_done():
+            profile["fallback"] = "triangulation_failed"
+            return profile
+    except Exception as exc:
+        profile["fallback"] = f"triangulation_exception:{type(exc).__name__}"
+        return profile
+
+    analytic = (GeomAbs_Cylinder, GeomAbs_Cone, GeomAbs_Sphere, GeomAbs_Torus)
+    face_data: list[tuple[tuple[Point3, ...], float]] = []
+    enclosures: list[tuple[Point3, float]] = []
+    fallback_reasons: set[str] = set()
+    for face in faces:
+        try:
+            face_tol = float(api["BRep_Tool"].Tolerance_s(face))
+            if not math.isfinite(face_tol) or face_tol < 0.0:
+                raise ValueError("invalid face tolerance")
+            vertex_tol = _face_vertex_tolerance(face, api)
+            surface = BRepAdaptor_Surface(face)
+            surface_type = surface.GetType()
+            location = api["TopLoc_Location"]()
+            triangulation = api["BRep_Tool"].Triangulation_s(face, location)
+            if surface_type not in (GeomAbs_Plane, *analytic):
+                raise ValueError("freeform surface")
+            if triangulation is None or triangulation.NbNodes() < 3 or triangulation.NbTriangles() < 1:
+                raise ValueError("missing triangulation")
+            deflection = float(triangulation.Deflection())
+            if not math.isfinite(deflection) or deflection < 0.0:
+                raise ValueError("invalid triangulation deflection")
+            transform = location.Transformation()
+            mesh_points: list[tuple[float, float, float]] = []
+            for index in range(1, triangulation.NbNodes() + 1):
+                point = triangulation.Node(index).Transformed(transform)
+                xyz = (float(point.X()), float(point.Y()), float(point.Z()))
+                if not all(math.isfinite(v) for v in xyz):
+                    raise ValueError("nonfinite mesh vertex")
+                mesh_points.append(xyz)
+            margin = (
+                0.0
+                if surface_type == GeomAbs_Plane
+                else CURVED_DEFLECTION_SAFETY * deflection + face_tol + vertex_tol
+            )
+            enclosures.extend(_face_enclosure(api, face, surface))
+            face_data.append((tuple(mesh_points), margin))
+        except Exception:
+            # Local optimal axis-aligned box fallback for freeform or missing mesh.
+            try:
+                box = api["Bnd_Box"]()
+                api["BRepBndLib"].AddOptimal_s(face, box, False, True)
+                box_points = _box_corners(box)
+                face_tol = float(api["BRep_Tool"].Tolerance_s(face))
+                vertex_tol = _face_vertex_tolerance(face, api)
+                if not math.isfinite(face_tol) or face_tol < 0:
+                    raise ValueError("invalid face tolerance")
+                margin = face_tol + vertex_tol + _RADIUS_PADDING_MM
+                face_data.append((box_points, margin))
+                fallback_reasons.add("face_optimal_aabb")
+            except Exception:
+                profile["fallback"] = "uncertifiable_faces"
+                return profile
+    profile.update(
+        method="curved_certified",
+        fallback=",".join(sorted(fallback_reasons)) if fallback_reasons else None,
+        faces=len(faces),
+        face_data=tuple(face_data),
+        enclosures=tuple(enclosures),
+    )
+    return profile
+
+
+def certified_reach_radius(
+    api: dict[str, Any],
+    shape: Any,
+    aabb_mm: tuple[float, float, float, float, float, float],
+    origin: Point3,
+    axis: Point3,
+    *,
+    profile: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Certified curved-solid radial bound around an axis line.
+
+    The radial function ``g(x) = ||(x - o) x u||`` is convex. Its maximum over
+    every mesh triangle is therefore attained at a triangle vertex. Analytic
+    enclosures guard against underreported mesh deflection and curved trims.
+    Unsupported faces use a local box; any missing enclosure forces the solid AABB.
+
+    The returned ``bound_mm`` excludes the caller's global numerical padding.
+    """
+    rho_aabb = enclosing_radius(aabb_mm, origin, axis)
+    if profile is None:
+        profile = curved_reach_profile(api, shape)
+    result: dict[str, Any] = {
+        "bound_mm": rho_aabb,
+        "method": profile["method"],
+        "fallback": profile["fallback"],
+        "faces": profile["faces"],
+        "aabb_mm": rho_aabb,
+        "max_face_margin_mm": None,
+    }
+    if profile["method"] != "curved_certified":
+        return result
+    ox, oy, oz = origin
+    ux, uy, uz = axis
+    max_face = -math.inf
+    max_margin = 0.0
+    for (x, y, z), radius in profile["enclosures"]:
+        dx, dy, dz = x - ox, y - oy, z - oz
+        distance = math.hypot(dy * uz - dz * uy, dz * ux - dx * uz, dx * uy - dy * ux)
+        max_face = max(max_face, distance + radius)
+    for points, margin in profile["face_data"]:
+        radial_max = 0.0
+        for x, y, z in points:
+            dx, dy, dz = x - ox, y - oy, z - oz
+            cx = dy * uz - dz * uy
+            cy = dz * ux - dx * uz
+            cz = dx * uy - dy * ux
+            radial_max = max(radial_max, math.sqrt(cx * cx + cy * cy + cz * cz))
+        max_face = max(max_face, radial_max + margin)
+        max_margin = max(max_margin, margin)
+    if not math.isfinite(max_face):
+        result["method"] = "aabb_fallback"
+        result["fallback"] = "nonfinite_face_bound"
+        return result
+    result.update(bound_mm=min(rho_aabb, max_face), max_face_margin_mm=max_margin)
+    return result
 
 
 def _volume(shape: Any, api: dict[str, Any]) -> float:
@@ -463,6 +751,7 @@ def _load_part(part: PartRef, api: dict[str, Any]) -> tuple[Any, ImportMetadata]
         max_topology_tolerance_mm=tol,
         step_uncertainty_mm=uncertainty,
         tolerance_method=TOLERANCE_METHOD,
+        bound_method="conservative_hull" if _polyhedral_reach_points(shape, api) else "aabb_corner",
     )
     return shape, meta
 
@@ -470,27 +759,55 @@ def _load_part(part: PartRef, api: dict[str, Any]) -> tuple[Any, ImportMetadata]
 class OcctBackend:
     name = "occt"
 
+    def __init__(self, *, tight_bounds: bool = False) -> None:
+        self.tight_bounds = bool(tight_bounds)
+
     def prepare(self, config: Config) -> PreparedGeometry:
         api = _occt()
         moving, moving_meta = _load_part(config.moving, api)
         fixed, fixed_meta = _load_part(config.fixed, api)
         precision = _enforce_precision_policy(moving_meta, fixed_meta, config.checks.numerical_allowance_mm)
         radius: float | None = None
+        points: tuple[Point3, ...] | None = None
+        method = "aabb_corner"
+        detail: dict[str, Any] | None = None
         if config.motion.kind == "revolute":
-            radius = enclosing_radius(moving_meta.aabb_mm, config.motion.origin_mm, config.motion.axis)
             padding = _RADIUS_PADDING_MM + (moving_meta.max_topology_tolerance_mm or 0.0)
-            radius += padding
+            points = reach_points(api, moving, moving_meta, self.tight_bounds)
+            if self.tight_bounds and points is None:
+                detail = certified_reach_radius(
+                    api,
+                    moving,
+                    moving_meta.aabb_mm,
+                    config.motion.origin_mm,
+                    config.motion.axis,
+                )
+                method = str(detail["method"])
+                radius = float(detail["bound_mm"]) + padding
+            else:
+                radius = enclosing_radius(
+                    moving_meta.aabb_mm,
+                    config.motion.origin_mm,
+                    config.motion.axis,
+                    points=points,
+                    padding=padding,
+                )
+                method = "conservative_hull" if points else "aabb_corner"
+        native: dict[str, Any] = {
+            "moving": moving,
+            "fixed": fixed,
+            "api": api,
+            "config": config,
+            "precision": precision,
+            "reach_bound_method": method,
+        }
+        if detail is not None:
+            native["reach_bound_detail"] = detail
         return PreparedGeometry(
             radius_mm=radius,
             moving=moving_meta,
             fixed=fixed_meta,
-            native={
-                "moving": moving,
-                "fixed": fixed,
-                "api": api,
-                "config": config,
-                "precision": precision,
-            },
+            native=native,
         )
 
     def _place(self, prepared: PreparedGeometry, q: float) -> Any:
@@ -678,6 +995,60 @@ def export_fixed_shift(prepared: PreparedGeometry, shift: tuple[float, float, fl
     transform.SetTranslation(api["gp_Vec"](*shift))
     shape = api["BRepBuilderAPI_Transform"](prepared.native["fixed"], transform, True).Shape()
     _write_step(path, shape)
+
+
+def parallel_cylinder_radial_gap(api: dict[str, Any], first: Any, second: Any) -> float | None:
+    """Signed radial separation for overlapping parallel circular cylinders only.
+
+    Auxiliary display evidence, never an input to classification. Require a full
+    cylindrical wall and two perpendicular caps on each already placed solid.
+    """
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_Cylinder, GeomAbs_Plane
+
+    def cylinder(shape: Any) -> Any:
+        faces = api["TopExp_Explorer"](shape, api["TopAbs_FACE"])
+        wall = None
+        caps = []
+        while faces.More():
+            surface = BRepAdaptor_Surface(api["TopoDS"].Face(faces.Current()))
+            if surface.GetType() == GeomAbs_Plane:
+                caps.append(surface.Plane().Axis().Direction())
+            elif surface.GetType() == GeomAbs_Cylinder and wall is None:
+                if abs(surface.LastUParameter() - surface.FirstUParameter() - math.tau) > 1e-9:
+                    return None
+                wall = surface.Cylinder()
+            else:
+                return None
+            faces.Next()
+        if wall is None or len(caps) != 2:
+            return None
+        return wall if all(cap.IsParallel(wall.Axis().Direction(), 1e-10) for cap in caps) else None
+
+    try:
+        a, b = cylinder(first), cylinder(second)
+        if a is None or b is None or not a.Axis().IsParallel(b.Axis(), 1e-10):
+            return None
+        offset = api["gp_Vec"](a.Location(), b.Location())
+        distance = offset.Crossed(api["gp_Vec"](a.Axis().Direction())).Magnitude()
+        gap = float(distance - a.Radius() - b.Radius())
+        return gap if math.isfinite(gap) and gap < 0 else None
+    except (RuntimeError, ValueError):
+        return None
+
+
+def scale_about_anchor(
+    api: dict[str, Any],
+    shape: Any,
+    anchor_mm: tuple[float, float, float],
+    factor: float,
+) -> Any:
+    """Uniformly scale a solid about a zero-pose anchor using a gp_Trsf."""
+    if factor == 1.0:
+        return shape
+    transform = api["gp_Trsf"]()
+    transform.SetScale(api["gp_Pnt"](*anchor_mm), float(factor))
+    return api["BRepBuilderAPI_Transform"](shape, transform, True).Shape()
 
 
 def write_synthetic_step(path: Path, shape: Any) -> None:

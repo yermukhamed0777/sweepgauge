@@ -2,6 +2,7 @@
 
 import importlib.metadata
 import json
+import math
 import os
 import subprocess
 import sys
@@ -21,6 +22,39 @@ def main():
 
     import sweepgauge
 
+    assert sweepgauge.__version__ == "0.2.0"
+    assert not any(key == "OCP" or key.startswith("OCP.") for key in sys.modules)
+    assert callable(sweepgauge.analyze_thermal_assembly)
+    assert not any(key == "OCP" or key.startswith("OCP.") for key in sys.modules)
+    help_result = subprocess.run(
+        [sys.executable, "-I", "-m", "sweepgauge", "thermal", "--help"],
+        capture_output=True,
+        check=True,
+        timeout=30,
+    )
+    assert b"--temperatures-c" in help_result.stdout and b"--tight-bounds" in help_result.stdout
+    listing = subprocess.run(
+        [sys.executable, "-I", "-m", "sweepgauge", "materials", "list", "--json"],
+        capture_output=True,
+        check=True,
+        timeout=30,
+    )
+    assert len(json.loads(listing.stdout)) == 8
+    lazy = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            "import sys; from sweepgauge.cli import main; "
+            "assert main(['materials','list','--json']) == 0; "
+            "assert not any(n=='OCP' or n.startswith('OCP.') for n in sys.modules)",
+        ],
+        capture_output=True,
+        check=True,
+        timeout=30,
+    )
+    assert json.loads(lazy.stdout) == json.loads(listing.stdout)
+    print("thermal --help OK; lazy imports OK", sweepgauge.__version__)
     if not Path(sweepgauge.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()):
         raise RuntimeError("Wrong installation")
     assert importlib.metadata.version("sweepgauge") == sweepgauge.__version__
@@ -39,6 +73,29 @@ def main():
         return doc
 
     assert run(0, None, "doctor")["self_test"]["passed"]
+    run(0, "OK", "example", "shutter", "--out", "shutter")
+    assert len(list(Path("shutter").glob("*.step"))) == 4 and Path("shutter/README.md").is_file()
+    screened = "SCREENED_UNDER_ASSUMPTIONS"
+    for name, code, statuses in (
+        ("al6061_seizure", 1, [screened, "FAIL", "FAIL"]),
+        ("ti64_invar_screened", 0, [screened] * 3),
+    ):
+        doc = run(code, statuses[-1], "thermal", f"shutter/{name}.yaml", "--out", name)
+        for extension in ("html", "json", "csv", "md"):
+            assert Path(f"{name}/thermal.{extension}").stat().st_size > 0
+        rows = doc["temperatures"]
+        assert [r["temperature_c"] for r in rows] == [20, 95, 170]
+        assert [r["status"] for r in rows] == statuses
+        hot = rows[-1]
+        if code:
+            detail = json.loads((Path(name) / hot["result_path"]).read_text(encoding="utf8"))
+            gap = detail["critical"]["signed_radial_gap_mm"]
+            assert hot["max_overlap_mm3"] > 0 and math.isclose(gap, -0.0501, abs_tol=1e-8)
+        else:
+            gap = hot["min_gap_mm"]
+            assert math.isclose(gap, 0.09615, abs_tol=1e-8)
+        assert f"{gap:.8g}" in Path(f"{name}/thermal.html").read_text(encoding="utf8")
+        print(name, f"at 170 C: {gap:.8g} mm")
     for name in ("rotor", "control", "hinge", "slider", "cell"):
         run(0, "OK", "example", name, "--out", name)
     clevis = fixtures.parents[2] / "benchmarks" / "realworld"
@@ -202,6 +259,12 @@ def main():
     assert 'id="scene"' in Path("review.html").read_text(encoding="utf8")
     pose = run(0, "OK", "pose", "rotor/check.yaml", "--at", "0.375", "--out", "witness")
     assert pose["reimport_check"]["reproduced"] and pose["finding"]["geometry_state"] == "OVERLAP"
+    for name in ("report.html", "search.html", "thermal.html"):
+        reports = list(Path.cwd().rglob(name))
+        assert reports, name
+        for path in reports:
+            html = path.read_text(encoding="utf8").lower()
+            assert "http://" not in html and "https://" not in html, path
 
 
 if __name__ == "__main__":

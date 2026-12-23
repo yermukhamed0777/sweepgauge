@@ -15,6 +15,7 @@ from typing import Any, NoReturn, cast
 from .analysis import TOOL_VERSION, Result, analyze, write_report
 from .config import load_config
 from .errors import CliSyntaxError, OutputError, PoseRangeError, SweepGaugeError
+from .examples import EXAMPLE_NAMES
 from .model import classify_measurement, sanitize
 
 STATUS_ERROR = "ERROR"
@@ -30,7 +31,7 @@ class JsonParser(argparse.ArgumentParser):
 @dataclass
 class CommandOutcome:
     code: int
-    payload: dict[str, Any] | None
+    payload: dict[str, Any] | list[dict[str, Any]] | None
     text: str = ""
 
 
@@ -47,9 +48,15 @@ def _parser() -> argparse.ArgumentParser:
     d.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
 
     ex = sub.add_parser("example", help="create original synthetic STEP fixtures and configs")
-    ex.add_argument("name", choices=["rotor", "control", "slider", "hinge", "rocker", "cell"])
+    ex.add_argument("name", choices=EXAMPLE_NAMES)
     ex.add_argument("--out", required=True, help="new output directory")
     ex.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
+
+    imp = sub.add_parser("import-assembly", help="import a multi-solid XDE STEP assembly as fixed v2 parts")
+    imp.add_argument("step_file", help="AP203/AP214/AP242 STEP file with placed solids")
+    imp.add_argument("--out", required=True, help="new output directory for parts and check.yaml")
+    imp.add_argument("--name", help="assembly identifier (default: input file stem)")
+    imp.add_argument("--json", action="store_true", help="print the import record as JSON")
 
     v = sub.add_parser("validate", help="parse and validate a configuration and its two solids")
     v.add_argument("config", help="path to a YAML or JSON configuration")
@@ -58,6 +65,11 @@ def _parser() -> argparse.ArgumentParser:
     c = sub.add_parser("check", help="run the engineering clearance gate")
     c.add_argument("config", help="path to a YAML or JSON configuration")
     c.add_argument("--out", required=True, help="new output directory for the report")
+    c.add_argument(
+        "--tight-bounds",
+        action="store_true",
+        help="use planar and curved reach bounds with AABB fallback",
+    )
     c.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
 
     for command, help_text in (
@@ -74,6 +86,12 @@ def _parser() -> argparse.ArgumentParser:
             "--index-deg", type=float, default=0.0, help="rotary indexing error bound (default 0)"
         )
         study.add_argument("--json", action="store_true")
+        if command == "tolerance":
+            study.add_argument(
+                "--tight-bounds",
+                action="store_true",
+                help="use planar and curved reach bounds with AABB fallback",
+            )
         if command == "optimize":
             study.add_argument(
                 "--direction",
@@ -104,10 +122,21 @@ def _parser() -> argparse.ArgumentParser:
         "--surface", nargs=2, metavar=("A", "B"), help="map both surfaces at the pair critical pose"
     )
     assembly.add_argument("--level", type=int, default=3, help="surface subdivision depth 0..5")
+    assembly.add_argument("--jobs", type=int, default=1, help="parallel pair workers (default 1)")
+    assembly.add_argument("--timeout-s", type=float, default=None, help="per-task worker timeout in seconds")
+    assembly.add_argument(
+        "--tight-bounds",
+        action="store_true",
+        help="use planar and curved reach bounds with AABB fallback",
+    )
+    assembly.add_argument("--out", required=True, help="new assembly report directory")
+    assembly.add_argument("--json", action="store_true")
     study = sub.add_parser("simulate", help="seeded statistical assembly tolerance study")
     study.add_argument("config")
     study.add_argument("--samples", type=int, required=True)
     study.add_argument("--seed", type=int, required=True)
+    study.add_argument("--jobs", type=int, default=1, help="parallel draw workers (default 1)")
+    study.add_argument("--timeout-s", type=float, default=None, help="per-task worker timeout in seconds")
     study.add_argument("--out", required=True)
     study.add_argument("--json", action="store_true")
     refine = sub.add_parser("refine", help="continuously refine one leaf translation along a ray")
@@ -118,8 +147,33 @@ def _parser() -> argparse.ArgumentParser:
     refine.add_argument("--precision-mm", type=float, required=True)
     refine.add_argument("--out", required=True)
     refine.add_argument("--json", action="store_true")
-    assembly.add_argument("--out", required=True, help="new assembly report directory")
-    assembly.add_argument("--json", action="store_true")
+
+    materials = sub.add_parser("materials", help="inspect linear expansion presets without loading CAD")
+    actions = materials.add_subparsers(dest="operation", required=True, parser_class=JsonParser)
+    listing = actions.add_parser("list", help="list presets and their temperature windows")
+    listing.add_argument("--category", choices=("alloy", "low_expansion_alloy", "ceramic", "polymer"))
+    listing.add_argument("--json", action="store_true")
+    show = actions.add_parser("show", help="show a preset and its engineering notes")
+    show.add_argument("material_key")
+    show.add_argument("--json", action="store_true")
+
+    thermal = sub.add_parser(
+        "thermal",
+        help="screen a thermo-mechanical assembly across temperatures",
+    )
+    thermal.add_argument("config", help="path to a thermal assembly YAML or JSON manifest")
+    thermal.add_argument("--out", required=True, help="new thermal report directory")
+    thermal.add_argument(
+        "--tight-bounds",
+        action="store_true",
+        help="use planar and curved reach bounds with AABB fallback",
+    )
+    thermal.add_argument(
+        "--temperatures-c",
+        default=None,
+        help="comma-separated temperature override in degC, for example -20,20,160",
+    )
+    thermal.add_argument("--json", action="store_true")
 
     ac = sub.add_parser(
         "assembly-compare",
@@ -136,6 +190,13 @@ def _parser() -> argparse.ArgumentParser:
         "--allow-incomparable",
         action="store_true",
         help="compare even when checks, sampling or tolerances differ",
+    )
+    ac.add_argument("--jobs", type=int, default=1, help="parallel pair workers per revision (default 1)")
+    ac.add_argument("--timeout-s", type=float, default=None, help="per-task worker timeout in seconds")
+    ac.add_argument(
+        "--tight-bounds",
+        action="store_true",
+        help="use planar and curved reach bounds with AABB fallback",
     )
 
     pair = sub.add_parser("compare", help="gate a revision and measure both designs at critical poses")
@@ -161,6 +222,22 @@ def _parser() -> argparse.ArgumentParser:
     pose.add_argument("--out", required=True, help="new output directory for the exported pose")
     pose.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
     return p
+
+
+def _subcommands(parser: argparse.ArgumentParser) -> frozenset[str]:
+    """Read registered subcommand names from the parser so help and detection stay in sync."""
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction) and action.choices:
+            return frozenset(action.choices)
+    return frozenset()
+
+
+def _flush_c_stdio() -> None:
+    """Drain the C runtime on POSIX so native writes cannot leak past JSON mode."""
+    if os.name == "posix":
+        import ctypes
+
+        ctypes.CDLL(None).fflush(None)
 
 
 def _error_payload(exc: SweepGaugeError, command: str | None) -> dict[str, Any]:
@@ -264,7 +341,7 @@ def _validate(args: argparse.Namespace) -> CommandOutcome:
 def _check(args: argparse.Namespace) -> CommandOutcome:
     config = load_config(args.config)
     out = _prepare_output(args.out, [config.moving.path, config.fixed.path])
-    result: Result = analyze(config)
+    result: Result = analyze(config, tight_bounds=args.tight_bounds)
     write_report(result, out)
     payload = sanitize({"schema_version": 1, **result.to_json_ready()})
     text = (
@@ -374,11 +451,50 @@ def _pose(args: argparse.Namespace) -> CommandOutcome:
     return CommandOutcome(0, payload, f"exported pose {q:g} {config.motion.coordinate_unit} to {out.name}")
 
 
+def _materials(args: argparse.Namespace) -> CommandOutcome:
+    from .materials import BUILTIN_MATERIALS, resolve_material
+
+    if args.operation == "show":
+        items = [resolve_material(args.material_key)]
+    else:
+        items = [
+            spec
+            for _, spec in sorted(BUILTIN_MATERIALS.items())
+            if args.category is None or spec.category == args.category
+        ]
+    rows = [("Key", "Name", "Category", "CTE (1e-6/K)", "+/- (1e-6/K)", "Range (degC)")]
+    for spec in items:
+        assert spec.valid_temp_c is not None
+        lo, hi = spec.valid_temp_c
+        rows.append(
+            (
+                spec.key,
+                spec.name,
+                spec.category,
+                f"{spec.cte_per_k * 1e6:g}",
+                f"{spec.cte_uncertainty_per_k * 1e6:g}",
+                f"{lo:g} to {hi:g}",
+            )
+        )
+    widths = [max(map(len, column)) for column in zip(*rows, strict=True)]
+    lines = ["  ".join(v.ljust(w) for v, w in zip(row, widths, strict=True)).rstrip() for row in rows]
+    if args.operation == "show":
+        return CommandOutcome(0, items[0].to_dict(), "\n".join([*lines, items[0].notes]))
+    return CommandOutcome(0, [item.to_dict() for item in items], "\n".join(lines))
+
+
 def _dispatch(args: argparse.Namespace) -> CommandOutcome:
+    if args.command == "materials":
+        return _materials(args)
     if args.command == "doctor":
         return _doctor(args)
     if args.command == "example":
         return _example(args)
+    if args.command == "import-assembly":
+        from .geometry.xde import import_assembly
+
+        report = import_assembly(Path(args.step_file), Path(args.out), name=args.name)
+        return CommandOutcome(0, report, f"imported {len(report['parts'])} fixed parts into {args.out}")
     if args.command == "validate":
         return _validate(args)
     if args.command == "check":
@@ -389,7 +505,7 @@ def _dispatch(args: argparse.Namespace) -> CommandOutcome:
         config = load_config(args.config)
         limits = Tolerances(args.moving_mm, args.fixed_mm, args.placement_mm, args.index_deg)
         if args.command == "tolerance":
-            study = tolerance(config, limits)
+            study = tolerance(config, limits, tight_bounds=args.tight_bounds)
             message = (
                 f"{study['status']} | nominal {study['nominal']['status']} | "
                 f"total deviation {study['contributions_mm']['total']:.9g} mm | "
@@ -416,7 +532,14 @@ def _dispatch(args: argparse.Namespace) -> CommandOutcome:
         from .mechanism import load_assembly
         from .simulation import simulate
 
-        stats = simulate(load_assembly(args.config), samples=args.samples, seed=args.seed, out=Path(args.out))
+        stats = simulate(
+            load_assembly(args.config),
+            samples=args.samples,
+            seed=args.seed,
+            out=Path(args.out),
+            jobs=args.jobs,
+            timeout_s=args.timeout_s,
+        )
         return CommandOutcome(0, stats, f"Simulation only | {stats['counts']} | {args.out}/simulation.json")
     if args.command == "refine":
         from .resolution import refine
@@ -455,7 +578,13 @@ def _dispatch(args: argparse.Namespace) -> CommandOutcome:
         from .mechanism import load_assembly
 
         assembly_doc = analyze_assembly(
-            load_assembly(args.config), out=Path(args.out), surface=args.surface, level=args.level
+            load_assembly(args.config),
+            out=Path(args.out),
+            surface=args.surface,
+            level=args.level,
+            jobs=args.jobs,
+            timeout_s=args.timeout_s,
+            tight_bounds=args.tight_bounds,
         )
         text = (
             f"{assembly_doc['status']} | {assembly_doc['pair_count']} pairs | "
@@ -463,6 +592,24 @@ def _dispatch(args: argparse.Namespace) -> CommandOutcome:
             f" | {assembly_doc['counts']['BUDGET_SHORTFALL']} shortfalls | {args.out}/report.html"
         )
         return CommandOutcome(assembly_doc["exit_code"], assembly_doc, text)
+    if args.command == "thermal":
+        from .thermal import _parse_temperature_override, analyze_thermal_manifest
+
+        temperatures = (
+            _parse_temperature_override(args.temperatures_c) if args.temperatures_c is not None else None
+        )
+        thermal_report = analyze_thermal_manifest(
+            args.config,
+            out_dir=Path(args.out),
+            tight_bounds=args.tight_bounds,
+            temperatures_c=temperatures,
+        )
+        worst = _fmt_num(thermal_report["worst_case_margin_mm"])
+        text = (
+            f"{thermal_report['status']} | {len(thermal_report['temperatures'])} temperatures | "
+            f"worst-case reserve {worst} mm | {args.out}/thermal.html"
+        )
+        return CommandOutcome(thermal_report.exit_code, thermal_report.to_dict(), text)
     if args.command == "compare":
         from .comparison import compare, markdown
 
@@ -478,6 +625,9 @@ def _dispatch(args: argparse.Namespace) -> CommandOutcome:
             out=out,
             reserve_mm=args.reserve_mm,
             allow_incomparable=args.allow_incomparable,
+            jobs=args.jobs,
+            timeout_s=args.timeout_s,
+            tight_bounds=args.tight_bounds,
         )
         return CommandOutcome(code, doc, text)
     if args.command == "view":
@@ -495,8 +645,28 @@ def _dispatch(args: argparse.Namespace) -> CommandOutcome:
     raise CliSyntaxError("a subcommand is required", location="command line", remediation="run with --help")
 
 
+def _normalize_argv(args_list: list[str]) -> list[str]:
+    """Allow comma-separated negative temperature overrides after the flag."""
+    normalized: list[str] = []
+    index = 0
+    while index < len(args_list):
+        token = args_list[index]
+        if (
+            token == "--temperatures-c"
+            and index + 1 < len(args_list)
+            and args_list[index + 1].startswith("-")
+            and not args_list[index + 1].startswith("--")
+        ):
+            normalized.append(f"--temperatures-c={args_list[index + 1]}")
+            index += 2
+            continue
+        normalized.append(token)
+        index += 1
+    return normalized
+
+
 def main(argv: list[str] | None = None) -> int:
-    args_list = list(sys.argv[1:] if argv is None else argv)
+    args_list = _normalize_argv(list(sys.argv[1:] if argv is None else argv))
     json_mode = "--json" in args_list
     if (
         args_list == ["--version"]
@@ -509,47 +679,16 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(TOOL_VERSION)
         return 0
+    commands = _subcommands(_parser())
     if "--help" in args_list or "-h" in args_list:
-        if args_list and args_list[0] in (
-            "view",
-            "compare",
-            "assembly-compare",
-            "tolerance",
-            "optimize",
-            "assembly",
-            "resolve",
-            "refine",
-            "simulate",
-            "check",
-            "pose",
-            "example",
-            "validate",
-            "doctor",
-        ):
+        if args_list[:2] in (["materials", "list"], ["materials", "show"]):
+            _parser().parse_args([*args_list[:2], "--help"])
+        if args_list and args_list[0] in commands:
             _parser().parse_args([args_list[0], "--help"])
         _parser().print_help()
         return 0
 
-    command = None
-    for token in args_list:
-        if token in (
-            "doctor",
-            "example",
-            "validate",
-            "check",
-            "pose",
-            "view",
-            "compare",
-            "assembly-compare",
-            "tolerance",
-            "optimize",
-            "assembly",
-            "resolve",
-            "refine",
-            "simulate",
-        ):
-            command = token
-            break
+    command = next((token for token in args_list if token in commands), None)
     saved: int | None = None
     tmp: Any = None
     if json_mode:
@@ -573,6 +712,7 @@ def main(argv: list[str] | None = None) -> int:
             outcome = CommandOutcome(2, _error_payload(wrapped, command), "")
     finally:
         if saved is not None and tmp is not None:
+            _flush_c_stdio()
             sys.stdout.flush()
             os.dup2(saved, 1)
             os.close(saved)
@@ -585,12 +725,15 @@ def main(argv: list[str] | None = None) -> int:
         document = (
             outcome.payload if outcome.payload is not None else {"schema_version": 1, "status": "ERROR"}
         )
-        if native_output:
+        if native_output and isinstance(document, dict):
             document = {**document, "segregated_native_output": native_output[-2000:]}
         print(json.dumps(sanitize(document), allow_nan=False))
         return outcome.code
     if outcome.text:
-        print(outcome.text, file=sys.stdout if command == "compare" else sys.stderr)
-    elif outcome.code == 2 and outcome.payload and "error" in outcome.payload:
-        print(outcome.payload["error"]["message"], file=sys.stderr)
+        print(outcome.text, file=sys.stdout if command in ("compare", "materials") else sys.stderr)
+    elif outcome.code == 2 and isinstance(outcome.payload, dict) and "error" in outcome.payload:
+        error = outcome.payload["error"]
+        print(error["message"], file=sys.stderr)
+        if error.get("remediation"):
+            print(f"Next: {error['remediation']}", file=sys.stderr)
     return outcome.code

@@ -9,6 +9,7 @@ const [modulePath,exe,engine,output]=process.argv.slice(2);
   const page=await browser.newPage({offline:true,acceptDownloads:true});
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(m.type()==='error')errors.push(m.text())});
   page.on("request",r=>{if(r.url().startsWith("http"))errors.push("external")});
   await page.goto(url.pathToFileURL(path.resolve("benchmarks/k14/Record-K14.html")).href);
   for(const width of [375,768,1440]){
@@ -35,9 +36,10 @@ const [modulePath,exe,engine,output]=process.argv.slice(2);
   assert.equal(await page.evaluate(()=>document.forms[0].checkValidity()),true);
   const event=page.waitForEvent("download",{timeout:12000});
   await page.click("button");
-  const file=path.join(output,"synthetic-only.json");
-  await (await event).saveAs(file);
-  const doc=JSON.parse(fs.readFileSync(file));
+  // Keep the simulated form data in Playwright's temporary download directory only.
+  const download=await event;
+  const doc=JSON.parse(fs.readFileSync(await download.path()));
+  await download.delete();
   assert.equal(doc.mounts.length,3);
   assert.deepEqual(doc.mounts[2].ccw,[-18,-18]);
   assert.equal(doc.mounts[2].x,72);

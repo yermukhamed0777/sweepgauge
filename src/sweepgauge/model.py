@@ -96,9 +96,15 @@ class ChecksConfig:
     numerical_allowance_mm: float
     contact_band_mm: float
     volume_tolerance_mm3: float
+    clearance_key: str = "required_gap_mm"
 
     def normalized(self) -> dict[str, Any]:
-        return asdict(self)
+        return {
+            self.clearance_key: self.required_gap_mm,
+            "numerical_allowance_mm": self.numerical_allowance_mm,
+            "contact_band_mm": self.contact_band_mm,
+            "volume_tolerance_mm3": self.volume_tolerance_mm3,
+        }
 
 
 @dataclass(frozen=True)
@@ -200,7 +206,7 @@ class Measurement:
         }
 
 
-def _reliable_failure(m: Measurement) -> bool:
+def reliable_failure(m: Measurement) -> bool:
     return (
         m.query_ok
         and m.trust_distance
@@ -208,7 +214,7 @@ def _reliable_failure(m: Measurement) -> bool:
     )
 
 
-def _positive_overlap(m: Measurement, checks: ChecksConfig) -> bool:
+def positive_overlap(m: Measurement, checks: ChecksConfig) -> bool:
     return (
         m.query_ok
         and m.common_volume_mm3 is not None
@@ -231,6 +237,11 @@ def classify_measurement(raw: RawMeasurement, checks: ChecksConfig) -> Measureme
     v = raw.common_volume_mm3
 
     def threshold_of(value: float) -> str:
+        # An exact surface kiss (zero separation, zero overlap volume) is a
+        # deterministic requirement failure whenever any nonnegative clearance
+        # is requested, including a zero-clearance requirement.
+        if value == 0.0 and g >= 0.0:
+            return THRESHOLD_BELOW
         if value + e < g:
             return THRESHOLD_BELOW
         if value - e > g:

@@ -20,6 +20,7 @@ from .assembly import _pair_at, _prepare, _verify, analyze_assembly
 from .errors import ConfigError, InputError, OutputError
 from .mechanism import Assembly, load_assembly
 from .model import sanitize
+from .parallel import validate_jobs, validate_timeout
 
 EXIT_OK = 0
 EXIT_REGRESSION = 1
@@ -444,15 +445,26 @@ def compare_assemblies(
     *,
     reserve_mm: float = 0.0,
     allow_incomparable: bool = False,
+    jobs: int = 1,
+    timeout_s: float | None = None,
+    tight_bounds: bool = False,
 ) -> tuple[dict[str, Any], str, int]:
     """Compare two manifests, write a report, and return (payload, text, exit code)."""
     if type(reserve_mm) not in (float, int) or not math.isfinite(reserve_mm) or reserve_mm < 0:
-        raise ConfigError("reserve_mm must be finite and nonnegative")
+        raise ConfigError(
+            "reserve_mm must be finite and nonnegative",
+            location="--reserve-mm",
+            remediation="use zero for the configured clearance or specify extra millimetres",
+        )
+    validate_jobs(jobs)
+    validate_timeout(timeout_s)
     paths = (Path(baseline_path), Path(candidate_path))
     models = (load_assembly(paths[0]), load_assembly(paths[1]))
     hashes = [hashlib.sha256(path.read_bytes()).hexdigest() for path in paths]
     if out is None:
-        return _review(models, paths, hashes, reserve_mm, allow_incomparable, None)
+        return _review(
+            models, paths, hashes, reserve_mm, allow_incomparable, None, jobs, timeout_s, tight_bounds
+        )
     dst = Path(out).absolute()
     if dst.exists() or dst.is_symlink():
         raise OutputError("output directory exists and is not empty or is already reserved")
@@ -460,7 +472,9 @@ def compare_assemblies(
     with tempfile.TemporaryDirectory(dir=dst.parent) as tmp:
         stage = Path(tmp) / "review"
         stage.mkdir()
-        review = _review(models, paths, hashes, reserve_mm, allow_incomparable, stage)
+        review = _review(
+            models, paths, hashes, reserve_mm, allow_incomparable, stage, jobs, timeout_s, tight_bounds
+        )
         _write_outputs(stage, review[0])
         if dst.exists() or dst.is_symlink():
             raise OutputError("Comparison destination appeared during review")
@@ -475,11 +489,20 @@ def _review(
     reserve_mm: float,
     allow_incomparable: bool,
     stage: Path | None,
+    jobs: int = 1,
+    timeout_s: float | None = None,
+    tight_bounds: bool = False,
 ) -> tuple[dict[str, Any], str, int]:
     baseline, candidate = models
     comparison = comparability(baseline, candidate)
     docs = [
-        analyze_assembly(model, out=stage / name if stage else None)
+        analyze_assembly(
+            model,
+            out=stage / name if stage else None,
+            jobs=jobs,
+            timeout_s=timeout_s,
+            tight_bounds=tight_bounds,
+        )
         for name, model in zip(("baseline", "candidate"), models, strict=True)
     ]
     left, right = map(_pair_lookup, docs)
