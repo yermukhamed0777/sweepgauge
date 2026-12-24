@@ -1,6 +1,6 @@
 # Assembly revision comparison
 
-Compare two [v2 assembly manifests](assemblies.md) in place. The [clevis](../benchmarks/realworld/README.md) example runs from the source directory.
+Compare two [v2 assembly manifests](assemblies.md) in place. The [synthetic CAD clevis](../benchmarks/realworld/README.md) example runs from the source directory.
 
 ```sh
 python -m sweepgauge assembly-compare benchmarks/realworld/cylinder_clvis/check.yaml benchmarks/realworld/cylinder_clvis_fixed/check.yaml --reserve-mm 0.002 --out review --json

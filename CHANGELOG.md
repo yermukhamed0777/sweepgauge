@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Describe the published 0.2.0 alpha in the public docs. Physical K14 readings and thermal measurements remain pending.
+- Record handbook or datasheet provenance for catalogue CTE presets. Catalogue uncertainties and windows stay unsourced modelling choices. The Invar 36 coefficient 1.2 µm/m/K remains unsourced.
+- Relabel the generated clevis fixture as synthetic CAD.
+
 ## [0.2.0] - 2026-12-23
 
 ### Thermal reports and integrations
@@ -9,7 +15,7 @@
 - Add [K14 evaluation](benchmarks/k14/README.md) with nominal and reconstructed contact predictions, residuals, repeatability and propagated uncertainty. Physical readings remain pending.
 - Add a self-contained `thermal.html` dashboard with selectable SVG points, per-temperature verdicts and allowances, material windows, warnings and signed radial interference for eligible parallel cylinders. Solid-distance and classification semantics stay unchanged.
 - Add `materials list` with category filtering and `materials show` with engineering notes. Both support `--json` without loading the native CAD kernel.
-- Add a reusable [GitHub Action](action.yml), an offline [CAD and CI guide](docs/integrations.md) and audited release automation for manual TestPyPI and tagged PyPI Trusted Publishing. Publication requires maintainer configuration and authorization.
+- Add a reusable [GitHub Action](action.yml), an offline [CAD and CI guide](docs/integrations.md) and audited release automation for manual TestPyPI and tagged PyPI Trusted Publishing. The 0.2.0 alpha was published to PyPI and as the v0.2.0 GitHub Release on 2026-12-23.
 - Reject incomplete XDE occurrences and stray construction points. Improve diagnostics for invalid comparison reserves and simulation budgets. Verify the installed wheel and preserve all 13 default JSON outputs after normalizing the package version.
 
 ### Motion bounds and material screening

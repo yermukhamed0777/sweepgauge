@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the real-world clevis benchmark and enforce the CI contract.
+"""Run the synthetic CAD clevis benchmark and enforce the CI contract.
 
 The fixed design has a positive clearance; the original design has a genuine
 interference.  The gate fails if either expectation is broken or if the fixed
@@ -265,7 +265,7 @@ def main() -> int:
     )
     print(f"old: {negative['status']} exit={negative_rc} critical_overlap={overlap['volume_mm3']:.6f} mm^3")
     print(
-        "real-world gate: OK "
+        "synthetic CAD clevis gate: OK "
         f"(fixed margin floor {MIN_SCREENED_MARGIN_MM:.3f} mm; "
         f"overlap floor {MIN_OVERLAP_VOLUME_MM3:.1f} mm^3)"
     )

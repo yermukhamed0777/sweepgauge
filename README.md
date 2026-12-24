@@ -17,7 +17,7 @@ SweepGauge checks B-Rep STEP assemblies for collisions and loss of clearance alo
 
 ## Quickstart
 
-Use CPython 3.12. From this source tree install with `python -m pip install .`. After publication, use `python -m pip install sweepgauge==0.2.0`. The installed examples run in any writable folder. Choose fresh output directories.
+Use CPython 3.12. Install the published alpha with `python -m pip install sweepgauge==0.2.0`, or from this source tree with `python -m pip install .`. The installed examples run in any writable folder. Choose fresh output directories.
 
 ```sh
 sweepgauge doctor --json
@@ -30,7 +30,7 @@ sweepgauge example shutter --out stage
 sweepgauge thermal stage/ti64_invar_screened.yaml --out thermal-review --tight-bounds
 ```
 
-Open `cell-review/report.html` and `thermal-review/thermal.html` locally. To gate your own repository after publication, add this step after checkout:
+Open `cell-review/report.html` and `thermal-review/thermal.html` locally. To gate your own repository with the published 0.2.0 alpha, add this step after checkout:
 
 ```yaml
 - uses: yermukhamed0777/sweepgauge@v0.2.0
@@ -43,7 +43,7 @@ See [FreeCAD, CadQuery, build123d and GitHub Actions](docs/integrations.md) for 
 
 ## Scope & honesty
 
-This alpha release candidate screens the authored motion under explicit numerical and geometric assumptions. The [benchtop protocol](benchmarks/k14/README.md) is ready and awaits recorded hardware readings. Thermal cases assume isothermal free expansion at discrete temperatures. Thermo-elastic stress, bowing, transient heat flow and physical safety require separate analysis. See [limitations](docs/limitations.md).
+This published 0.2.0 alpha screens the authored motion under explicit numerical and geometric assumptions. A screened result is not a safety certificate. The [benchtop protocol](benchmarks/k14/README.md) is ready and awaits recorded hardware readings. Thermal cases assume isothermal free expansion at discrete temperatures. Thermo-elastic stress, bowing, transient heat flow and physical safety require separate analysis. See [limitations](docs/limitations.md).
 
 ![Offline rocker comparison showing the original and revised stop](docs/images/rocker.png)
 
@@ -76,7 +76,7 @@ Open `hot-al/thermal.html` and `hot-ti/thermal.html` locally. Both blades start 
 
 ## Compare two assembly revisions
 
-From the source root, try the [synthetic clevis benchmark](benchmarks/realworld/README.md).
+From the source root, try the [synthetic CAD clevis benchmark](benchmarks/realworld/README.md).
 
 ```sh
 python -m sweepgauge assembly-compare benchmarks/realworld/cylinder_clvis/check.yaml benchmarks/realworld/cylinder_clvis_fixed/check.yaml --reserve-mm 0.002 --out review
@@ -128,9 +128,9 @@ At 90 degrees the original hinge overlaps the stop by 8 cubic millimetres. The r
 
 Use a new Python 3.12 environment. The command and import are now both `sweepgauge`. Replace `KinesisError` with `SweepGaugeError`. Keep existing v1 YAML files beside their STEP inputs. Regenerate reports in fresh directories to retain the earlier results. The old package name is not an alias.
 
-## Try the release candidate
+## Try the published 0.2.0 alpha
 
-The 0.2.0 source candidate uses the [MIT license](LICENSE). Use the extracted source directory containing pyproject.toml. Installation needs package downloads or a populated cache. Use trusted files and a new output directory for each run.
+SweepGauge 0.2.0 is published on [PyPI](https://pypi.org/project/sweepgauge/0.2.0/) and as the [v0.2.0 GitHub Release](https://github.com/yermukhamed0777/sweepgauge/releases/tag/v0.2.0). It remains alpha software under the [MIT license](LICENSE). From an extracted source directory containing pyproject.toml, installation needs package downloads or a populated cache. Use trusted files and a new output directory for each run.
 
 ### Windows PowerShell
 

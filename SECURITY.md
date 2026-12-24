@@ -1,6 +1,6 @@
 # Security
 
-The current candidate is experimental. There is no supported stable release.
+The published 0.2.0 alpha is experimental. There is no supported stable release. A screened clearance result is not a safety certificate.
 
 ## Reporting
 

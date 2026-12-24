@@ -1,6 +1,6 @@
 # CAD and lab integrations
 
-Use CPython 3.12 in a fresh environment. From the source root run `python -m pip install .`, then `sweepgauge doctor --json`. Once 0.2.0 is published, `python -m pip install sweepgauge==0.2.0` also works. For a first local check without an exporter, run `sweepgauge example cell --out cell` and `sweepgauge assembly cell/revised.yaml --out review`. Open `review/report.html`.
+Use CPython 3.12 in a fresh environment. Install the published 0.2.0 alpha with `python -m pip install sweepgauge==0.2.0`, or from the source root run `python -m pip install .`, then `sweepgauge doctor --json`. For a first local check without an exporter, run `sweepgauge example cell --out cell` and `sweepgauge assembly cell/revised.yaml --out review`. Open `review/report.html`. A screened result is not a safety certificate.
 
 ## Try a thermal regression with the installed package
 
@@ -52,7 +52,7 @@ For a lab temperature sweep, add [materials and anchors](materials-thermo.md) an
 
 ## Hardware pull requests
 
-After the tag and package are available, place this workflow in the downstream repository. Here `approved/` holds the reviewed baseline with its STEP files. Protect it against unreviewed edits. Keep the same IDs, joints, checks, sampling and tolerances across revisions. Use trusted data on isolated runners. Reports may contain private geometry.
+The `v0.2.0` tag and `sweepgauge==0.2.0` package are published. Place this workflow in the downstream repository. Here `approved/` holds the reviewed baseline with its STEP files. Protect it against unreviewed edits. Keep the same IDs, joints, checks, sampling and tolerances across revisions. Use trusted data on isolated runners. Reports may contain private geometry.
 
 ```yaml
 name: Stage clearance
