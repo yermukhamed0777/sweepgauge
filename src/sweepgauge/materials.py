@@ -53,6 +53,11 @@ class MaterialSpec:
     cte_uncertainty_per_k: float
     valid_temp_c: tuple[float, float] | None = None
     notes: str = ""
+    cte_status: str = "unsourced"
+    cte_source: str = ""
+    cte_source_temp: str = ""
+    uncertainty_status: str = "unsourced"
+    window_status: str = "unsourced"
 
     def __post_init__(self) -> None:
         if not isinstance(self.key, str) or not self.key:
@@ -91,6 +96,23 @@ class MaterialSpec:
             window = (lo, hi)
         if not isinstance(self.notes, str):
             raise ConfigError("material notes must be a string", location="material.notes")
+        for field_name in ("cte_status", "uncertainty_status", "window_status"):
+            value = getattr(self, field_name)
+            if value not in {"sourced", "unsourced"}:
+                raise ConfigError(
+                    f"material {field_name} must be 'sourced' or 'unsourced'",
+                    location=f"material.{field_name}",
+                )
+        for field_name in ("cte_source", "cte_source_temp"):
+            if not isinstance(getattr(self, field_name), str):
+                raise ConfigError(
+                    f"material {field_name} must be a string", location=f"material.{field_name}"
+                )
+        if self.cte_status == "sourced" and not (self.cte_source and self.cte_source_temp):
+            raise ConfigError(
+                "a sourced CTE must name the handbook or datasheet and the source temperature range",
+                location="material.cte_source",
+            )
         object.__setattr__(self, "cte_per_k", cte)
         object.__setattr__(self, "cte_uncertainty_per_k", uncertainty)
         object.__setattr__(self, "valid_temp_c", window)
@@ -104,6 +126,11 @@ class MaterialSpec:
             "cte_uncertainty_per_k": self.cte_uncertainty_per_k,
             "valid_temp_c": list(self.valid_temp_c) if self.valid_temp_c else None,
             "notes": self.notes,
+            "cte_status": self.cte_status,
+            "cte_source": self.cte_source,
+            "cte_source_temp": self.cte_source_temp,
+            "uncertainty_status": self.uncertainty_status,
+            "window_status": self.window_status,
         }
 
 
@@ -281,7 +308,14 @@ BUILTIN_MATERIALS: dict[str, MaterialSpec] = {
         cte_per_k=23.6e-6,
         cte_uncertainty_per_k=0.5e-6,
         valid_temp_c=(-60.0, 200.0),
-        notes="Artificial aging over-tempers around 175-200 degC; verify temper after exposure.",
+        notes=(
+            "Artificial aging over-tempers around 175-200 degC; verify temper after exposure. "
+            "CTE 23.6e-6/K is the Kaiser Aluminum 6061 typical linear value over 20-100 degC. "
+            "The +/-0.5e-6/K allowance and the -60 to 200 degC catalogue window are unsourced."
+        ),
+        cte_status="sourced",
+        cte_source="Kaiser Aluminum, Sheet Coil & Plate Alloy 6061 Technical Data, Rev. 05/06",
+        cte_source_temp="20-100 degC",
     ),
     "aisi_304": MaterialSpec(
         key="aisi_304",
@@ -290,7 +324,16 @@ BUILTIN_MATERIALS: dict[str, MaterialSpec] = {
         cte_per_k=17.2e-6,
         cte_uncertainty_per_k=0.4e-6,
         valid_temp_c=(-100.0, 400.0),
-        notes="Austenitic stainless steel; sensitisation and oxidation limits apply outside the window.",
+        notes=(
+            "Austenitic stainless steel; sensitisation and oxidation limits apply outside the window. "
+            "CTE 17.2e-6/K is the Columbus Stainless typical mean value for 304/304L over 0-100 degC, "
+            "given as a guideline. BS EN 10088-1, as summarized by BSSA, lists 16.0e-6/K for 304 "
+            "over 20-100 degC. The +/-0.4e-6/K allowance and the -100 to 400 degC catalogue window "
+            "are unsourced."
+        ),
+        cte_status="sourced",
+        cte_source="Columbus Stainless, Cr-Ni Austenitic stainless steel datasheet",
+        cte_source_temp="0-100 degC",
     ),
     "aisi_316l": MaterialSpec(
         key="aisi_316l",
@@ -299,7 +342,14 @@ BUILTIN_MATERIALS: dict[str, MaterialSpec] = {
         cte_per_k=16.0e-6,
         cte_uncertainty_per_k=0.4e-6,
         valid_temp_c=(-100.0, 400.0),
-        notes="Low-carbon austenitic grade suitable for the shutter shaft and general hot-stage hardware.",
+        notes=(
+            "Low-carbon austenitic grade suitable for the shutter shaft and general hot-stage hardware. "
+            "CTE 16.0e-6/K is the Industeel UR 316L typical interval value over 20-100 degC. "
+            "The +/-0.4e-6/K allowance and the -100 to 400 degC catalogue window are unsourced."
+        ),
+        cte_status="sourced",
+        cte_source="Industeel / ArcelorMittal, UR 316L datasheet",
+        cte_source_temp="20-100 degC",
     ),
     "ti_6al_4v": MaterialSpec(
         key="ti_6al_4v",
@@ -308,7 +358,14 @@ BUILTIN_MATERIALS: dict[str, MaterialSpec] = {
         cte_per_k=8.6e-6,
         cte_uncertainty_per_k=0.3e-6,
         valid_temp_c=(-100.0, 350.0),
-        notes="Alpha-beta titanium alloy; CTE is weakly anisotropic and texture dependent.",
+        notes=(
+            "Alpha-beta titanium alloy; CTE is weakly anisotropic and texture dependent. "
+            "CTE 8.6e-6/K is the Maher Ltd typical mean value over 20-100 degC. "
+            "The +/-0.3e-6/K allowance and the -100 to 350 degC catalogue window are unsourced."
+        ),
+        cte_status="sourced",
+        cte_source="Maher Ltd, Titanium 6Al-4V Data Sheet, Rev 01, 11/02/2020",
+        cte_source_temp="20-100 degC",
     ),
     "invar_36": MaterialSpec(
         key="invar_36",
@@ -319,8 +376,15 @@ BUILTIN_MATERIALS: dict[str, MaterialSpec] = {
         valid_temp_c=(-60.0, 180.0),
         notes=(
             "Low-expansion iron-nickel alloy; Curie inflection degrades dimensional "
-            "stability above about 180-230 degC."
+            "stability above about 180-230 degC. Catalogue CTE 1.2e-6/K is unsourced. "
+            "Carpenter Technology Invar 36 datasheet v 07-25 lists mean CTE 1.30e-6/K to 93 degC. "
+            "Aperam Alloys Imphy Invar strip datasheet (June 2012) guarantees linear CTE "
+            "<= 1.5e-6/K over 20-100 degC. Neither source states 1.2e-6/K. "
+            "The +/-0.3e-6/K allowance and the -60 to 180 degC catalogue window are unsourced."
         ),
+        cte_status="unsourced",
+        uncertainty_status="unsourced",
+        window_status="unsourced",
     ),
     "alumina_995": MaterialSpec(
         key="alumina_995",
@@ -329,7 +393,15 @@ BUILTIN_MATERIALS: dict[str, MaterialSpec] = {
         cte_per_k=7.2e-6,
         cte_uncertainty_per_k=0.3e-6,
         valid_temp_c=(-100.0, 600.0),
-        notes="Dense polycrystalline alumina; CTE varies slightly with purity and porosity.",
+        notes=(
+            "Dense polycrystalline alumina; CTE varies slightly with purity and porosity. "
+            "CTE 7.2e-6/K matches Kyocera Fineceramics AO479S (>=99.5% alumina) typical linear "
+            "expansion over 40-400 degC. Other 99.5% grades publish different typical values. "
+            "The +/-0.3e-6/K allowance and the -100 to 600 degC catalogue window are unsourced."
+        ),
+        cte_status="sourced",
+        cte_source="Kyocera Fineceramics Europe, AO479S (>= 99.5%) datasheet, 2023.04.03",
+        cte_source_temp="40-400 degC",
     ),
     "sic_sintered": MaterialSpec(
         key="sic_sintered",
@@ -338,7 +410,14 @@ BUILTIN_MATERIALS: dict[str, MaterialSpec] = {
         cte_per_k=4.0e-6,
         cte_uncertainty_per_k=0.2e-6,
         valid_temp_c=(-100.0, 800.0),
-        notes="Sintered SiC ceramic with high stiffness and low thermal expansion.",
+        notes=(
+            "Sintered SiC ceramic with high stiffness and low thermal expansion. "
+            "CTE 4.0e-6/K is the Calix Ceramic Solutions CALSIC S typical value over 20-1000 degC. "
+            "The +/-0.2e-6/K allowance and the -100 to 800 degC catalogue window are unsourced."
+        ),
+        cte_status="sourced",
+        cte_source="Calix Ceramic Solutions, CALSIC S Sintered Silicon Carbide Typical Physical Properties",
+        cte_source_temp="20-1000 degC",
     ),
     "peek_unfilled": MaterialSpec(
         key="peek_unfilled",
@@ -349,8 +428,14 @@ BUILTIN_MATERIALS: dict[str, MaterialSpec] = {
         valid_temp_c=(-40.0, 140.0),
         notes=(
             "Semi-crystalline polymer; glass transition around 143 degC causes a sharp "
-            "CTE and modulus change."
+            "CTE and modulus change. CTE 47e-6/K is the Victrex 450G ASTM D696 value below Tg "
+            "in the Victrex CMP retaining-ring brochure. The March 2026 Victrex 450G datasheet "
+            "lists ISO 11359-2 CLTE of 45 ppm/K along flow and 55 ppm/K average below 143 degC. "
+            "The +/-3e-6/K allowance and the -40 to 140 degC catalogue window are unsourced."
         ),
+        cte_status="sourced",
+        cte_source="Victrex, VICTREX PEEK polymer for CMP retaining rings, material properties of 450G",
+        cte_source_temp="below Tg (143 degC)",
     ),
 }
 

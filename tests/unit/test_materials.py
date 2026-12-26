@@ -127,6 +127,21 @@ def test_builtin_material_catalogue_is_exact() -> None:
     assert "over-temper" in BUILTIN_MATERIALS["al_6061_t6"].notes.lower()
     assert "curie" in BUILTIN_MATERIALS["invar_36"].notes.lower()
     assert "143" in BUILTIN_MATERIALS["peek_unfilled"].notes
+    for spec in BUILTIN_MATERIALS.values():
+        assert spec.uncertainty_status == "unsourced"
+        assert spec.window_status == "unsourced"
+        payload = spec.to_dict()
+        assert payload["uncertainty_status"] == "unsourced"
+        assert payload["window_status"] == "unsourced"
+        if spec.key == "invar_36":
+            assert spec.cte_status == "unsourced"
+            assert spec.cte_source == ""
+            assert spec.cte_source_temp == ""
+        else:
+            assert spec.cte_status == "sourced"
+            assert spec.cte_source
+            assert spec.cte_source_temp
+            assert "unsourced" in spec.notes.lower()
 
 
 def _spec_kwargs(**extra: Any) -> dict[str, Any]:

@@ -1,4 +1,4 @@
-# Synthetic rod-end clevis
+# Synthetic CAD rod-end clevis
 
 The two `check.yaml` files exercise one 145 mm slide and three unordered pairs. The offset bracket in `cylinder_clvis` interferes with the moving pin. In `cylinder_clvis_fixed` the bracket bore is centered. Run `python scripts/realworld_gate.py` from the source root. Recreate both fixtures with `python benchmarks/realworld/generate.py --out new-folder`. Use a fresh path. Headers may differ on regeneration.
 
@@ -8,4 +8,4 @@ At full extension the pin reaches X = 405 mm. A slot clears its left half throug
 
 The centered gap is 0.15 mm. After the required 0.10 mm gap, 0.05 mm remains at alignment. The minimum screened path reserve is smaller because it also subtracts interval motion and numerical allowance. The reference run produced approximately 0.008338 mm. The regression floor is 0.002 mm. See the [comparison guide](../../docs/assembly-comparison.md).
 
-This is a generated CAD regression with an analytic check. Physical validation remains pending.
+This is generated synthetic CAD with an analytic check. The directory name `benchmarks/realworld` is a historical path. Physical validation remains pending.

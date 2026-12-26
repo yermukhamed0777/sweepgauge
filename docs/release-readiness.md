@@ -1,6 +1,6 @@
 # Release procedure
 
-The 0.2.0 source candidate is alpha software. The [release workflow](../.github/workflows/release.yml) builds and audits distributions on a version tag or manual dispatch. Use manual dispatch with `publish_testpypi` disabled for a build-only rehearsal. A manual run with that switch enabled publishes to TestPyPI. Pushing a matching `v*` tag triggers production publishing and a GitHub Release. Obtain approval before either publication.
+SweepGauge 0.2.0 is a published alpha: [PyPI](https://pypi.org/project/sweepgauge/0.2.0/) and the [v0.2.0 GitHub Release](https://github.com/yermukhamed0777/sweepgauge/releases/tag/v0.2.0) carry the wheel, sdist and checksum list. A screened result is not a safety certificate. Physical K14 readings and thermal measurements remain pending. The [release workflow](../.github/workflows/release.yml) builds and audits distributions on a version tag or manual dispatch. Use manual dispatch with `publish_testpypi` disabled for a build-only rehearsal. A manual run with that switch enabled publishes to TestPyPI. Pushing a matching `v*` tag triggers production publishing and a GitHub Release. Obtain approval before publishing a later tag.
 
 ## Rebuild from the reviewed repository
 
@@ -26,8 +26,8 @@ The source ZIP contains only paths listed in `release-files.txt`. Review that fi
 5. Generate both [shutter reports](materials-thermo.md). With Playwright installed, run `node scripts/test_thermal_report.cjs playwright - chromium,webkit hot-al/thermal.html hot-ti/thermal.html screenshots`. Select one browser by setting `SWEEPGAUGE_BROWSERS=chromium` where necessary. Inspect mobile, tablet and desktop screenshots. Check the transfer cell and its surface map with `node scripts/test_assembly.cjs MODULE_PATH BROWSER_PATH ENGINE HTML_PATH`. See [CI](../.github/workflows/ci.yml) for the complete commands.
 6. Record versions, counts, SHA-256 hashes and any unverified claims. Inspect generated examples for private information before sharing.
 
-## Before public distribution
+## Before a later public distribution
 
 Configure Trusted Publishers separately on PyPI and TestPyPI for owner `yermukhamed0777`, repository `sweepgauge`, workflow `release.yml` and environments `pypi` and `testpypi` respectively. Protect both environments with required approval and limit production to approved tags. Only publishing jobs request OIDC tokens. The tagged job creates the release with the audited wheel, sdist and checksum list from the same build. Compare checksums within a build: archive timestamps may differ on a subsequent build.
 
-Recheck the sweepgauge project name and confirm rights to fixtures and contributor attribution. The MIT source repository is public. Keep private vulnerability reporting enabled. Obtain owner approval before tagging or distributing a release. Review hosted Windows and Linux jobs for the exact candidate commit. Keep physical validation and user trials explicitly pending until real observations exist.
+Recheck the sweepgauge project name and confirm rights to fixtures and contributor attribution. The MIT source repository is public. Keep private vulnerability reporting enabled. Obtain owner approval before tagging or distributing a later release. Review hosted Windows and Linux jobs for the exact commit to be tagged. Keep physical validation and user trials explicitly pending until real observations exist.

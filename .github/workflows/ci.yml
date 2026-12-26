@@ -85,7 +85,7 @@ jobs:
       # margin, and the original must still fail with a real overlap.  The fixed
       # design's minimum margin is 0.008338 mm, so the CI floor is 0.002 mm;
       # a 0.01 mm floor would reject the valid fixed design.
-      - name: Real-world clevis benchmark (fixed passes, original fails)
+      - name: Synthetic CAD clevis benchmark (fixed passes, original fails)
         run: python scripts/realworld_gate.py
 
   browsers:

@@ -58,20 +58,24 @@ thermal:
 
 ### Screening presets
 
-Values are nominal study inputs. The windows and uncertainty allowances are modelling choices. Verify supplier data, grade, processing, orientation and thermal history before engineering use.
+Values remain the shipped nominal study inputs. Numerical CTE, uncertainty and catalogue windows are unchanged. A sourced CTE names a handbook or datasheet that states that same coefficient and a temperature range. Every catalogue uncertainty and every catalogue window is unsourced: those figures stay modelling choices. Verify supplier data, grade, processing, orientation and thermal history before engineering use. `sweepgauge materials show KEY` prints the same provenance.
 
-| Key | CTE ± uncertainty (µm/m/K) | Window (°C) |
-|---|---:|---:|
-| `al_6061_t6` | 23.6 ± 0.5 | −60 to 200 |
-| `aisi_304` | 17.2 ± 0.4 | −100 to 400 |
-| `aisi_316l` | 16.0 ± 0.4 | −100 to 400 |
-| `ti_6al_4v` | 8.6 ± 0.3 | −100 to 350 |
-| `invar_36` | 1.2 ± 0.3 | −60 to 180 |
-| `alumina_995` | 7.2 ± 0.3 | −100 to 600 |
-| `sic_sintered` | 4.0 ± 0.2 | −100 to 800 |
-| `peek_unfilled` | 47 ± 3 | −40 to 140 |
+| Key | CTE (µm/m/K) | Source | Source temperature range | Uncertainty | Catalogue window |
+|---|---:|---|---|---|---|
+| `al_6061_t6` | 23.6 | [Kaiser Aluminum 6061 sheet, coil and plate](https://online.kaiseraluminum.com/depot/PublicProductInformation/Document/1015/Kaiser_Aluminum_6061_Sheet_Coil_and_Plate.pdf) | 20–100°C | ±0.5 unsourced | −60 to 200 unsourced |
+| `aisi_304` | 17.2 | [Columbus Stainless Cr-Ni austenitic datasheet](https://www.cedinox.es/export/sites/cedinox/es/.galleries/DOCUMENTOS-Fichas-tecnicas-Tipos-de-Acero/DOCUMENTOS-Fichas-Acero-Austenitico/Cr-Ni-Austenitics-COLUMBUS-web.pdf) | 0–100°C | ±0.4 unsourced | −100 to 400 unsourced |
+| `aisi_316l` | 16.0 | [Industeel UR 316L](https://industeel.arcelormittal.com/wp-content/uploads/2021/03/DS-INOX-UR316Lv2-1.pdf) | 20–100°C | ±0.4 unsourced | −100 to 400 unsourced |
+| `ti_6al_4v` | 8.6 | [Maher Ti-6Al-4V Rev 01](https://maher.com/media/pdfs/ti-6al-4v-datasheet-rev-01.pdf) | 20–100°C | ±0.3 unsourced | −100 to 350 unsourced |
+| `invar_36` | 1.2 | unsourced | unsourced | ±0.3 unsourced | −60 to 180 unsourced |
+| `alumina_995` | 7.2 | [Kyocera AO479S (≥99.5%)](https://www.kyocera-fineceramics.de/fileadmin/user_upload/Download/werkstoffdatenblaetter/aluminiumoxid/Kyocera_Fineceramics_Europe_AO479S.pdf) | 40–400°C | ±0.3 unsourced | −100 to 600 unsourced |
+| `sic_sintered` | 4.0 | [Calix CALSIC S](https://www.calixceramics.com/wp-content/uploads/2022/08/Sintered-Silicon-Carbide-Typical-Physical-Properties-1.pdf) | 20–1000°C | ±0.2 unsourced | −100 to 800 unsourced |
+| `peek_unfilled` | 47 | [Victrex 450G CMP brochure, ASTM D696](https://www.victrex.com/~/media/4d0832ac86f5418396a835c3ba0537cb.pdf) | below Tg (143°C) | ±3 unsourced | −40 to 140 unsourced |
 
-Exposure around 175–200°C may over-temper 6061-T6. Invar's low-expansion behaviour changes near the Curie inflection (roughly 180–230°C); PEEK changes sharply near its glass transition around 143°C. An override leaves these physical risks in place.
+Columbus Stainless gives 17.2 as a guideline for annealed 304/304L, not a design value. [BSSA's summary of BS EN 10088-1](https://bssa.org.uk/bssa_articles/ambient-temperature-physical-properties-of-stainless-steels-to-bs-en-10088-1/) lists 16.0 × 10⁻⁶/K for 304 over 20–100°C. The catalogue keeps 17.2. Kyocera AO479S is one 99.5% alumina grade; other 99.5% datasheets publish different typical CTE values. The Victrex March 2026 450G datasheet lists ISO 11359-2 CLTE of 45 ppm/K along flow and 55 ppm/K average below 143°C; the catalogue keeps 47 from the older ASTM D696 brochure.
+
+`invar_36` CTE 1.2 µm/m/K has no verified handbook or datasheet that states that figure. [Carpenter Technology Invar 36](https://www.carpentertechnology.com/hubfs/7407324/Material%20Saftey%20Data%20Sheets/Invar%2036.pdf) lists mean CTE 1.30 × 10⁻⁶/°C to 93°C. [Aperam Alloys Imphy Invar strip](https://www.aperam.com/sites/default/files/documents/INVAR.pdf) guarantees linear CTE ≤ 1.5 × 10⁻⁶/°C over 20–100°C. Those nearby manufacturer figures do not source the catalogue value.
+
+Exposure around 175–200°C may over-temper 6061-T6. Invar's low-expansion behaviour changes near the Curie inflection (roughly 180–230°C); PEEK changes sharply near its glass transition around 143°C. An override leaves these physical risks in place. Physical K14 readings and thermal coupon or hot-stage measurements remain pending.
 
 ## Model and reserve
 

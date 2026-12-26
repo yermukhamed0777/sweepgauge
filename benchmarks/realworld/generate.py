@@ -1,4 +1,4 @@
-"""Build the K22 rod-end clevis benchmark with OpenCASCADE.
+"""Build the synthetic CAD K22 rod-end clevis benchmark with OpenCASCADE.
 
 Two variants are emitted from one solid definition:
 
