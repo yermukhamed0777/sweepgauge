@@ -163,7 +163,8 @@ def test_shared_rotation_and_mount_cancel_but_material_remains(tmp_path):
     from sweepgauge.assembly import _stack
 
     d = bounded()
-    jsonschema.validate(d, json.loads(Path("schemas/assembly-v2.json").read_bytes()))
+    schema_path = Path(__file__).resolve().parents[2] / "schemas/assembly-v2.json"
+    jsonschema.validate(d, json.loads(schema_path.read_bytes()))
     links = {n.part.id: n for n in load(tmp_path, d).links}
     meta = SimpleNamespace(aabb_mm=(1, 2, 0, 4, 6, 0), max_topology_tolerance_mm=0)
     branch = _branches(links, "Tool", "Stop")["Tool"]
